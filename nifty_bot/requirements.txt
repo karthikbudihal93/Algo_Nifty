@@ -1,0 +1,7 @@
+flask>=3.0.0
+flask-cors>=4.0.0
+dhanhq>=2.0.0
+pandas>=2.0.0
+ta>=0.10.2
+requests>=2.31.0
+yfinance>=0.2.0

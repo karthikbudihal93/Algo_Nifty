@@ -1,0 +1,13 @@
+.venv/
+.venv-1/
+__pycache__/
+*.pyc
+
+logs/
+nifty_bot/logs/
+
+data/
+nifty_bot/data/
+
+.env
+.env.*
