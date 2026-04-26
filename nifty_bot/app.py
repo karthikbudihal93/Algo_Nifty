@@ -4,9 +4,14 @@ Run: python app.py
 """
 from flask import Flask, render_template, jsonify, request
 from flask_cors import CORS
-import threading, time, datetime, json, os, random, logging, base64
-import dhanhq.dhanhq
+import threading, time, datetime, json, os, random, logging, base64, requests
+from dhanhq import DhanContext, dhanhq
 import pandas as pd
+
+try:
+    from dhanhq import DhanLogin
+except ImportError:
+    DhanLogin = None
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -69,6 +74,10 @@ collector_state = {
     "contracts": [],
 }
 
+last_dhan_token_renewal_at = 0.0
+last_dhan_token_renewal_attempt_at = 0.0
+config_mtime = None
+
 CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
 LOG_FILE    = os.path.join(LOGS_DIR, "trades.json")
 HISTORICAL_DATA_FILE = os.path.join(DATA_DIR, "nifty_50_daily.csv")
@@ -79,6 +88,8 @@ ATM_SPOT_5M_FILE = os.path.join(DHAN_DATA_DIR, "nifty_atm_5m.csv")
 DHAN_OPTIONS_DIR = os.path.join(DHAN_DATA_DIR, "options")
 DATA_SPOT_5M_FILE = os.path.join(DATA_DIR, "nifty_spot_5m.csv")
 DATA_ATM_5M_FILE = os.path.join(DATA_DIR, "nifty_atm_5m.csv")
+DHAN_RENEW_URL = "https://api.dhan.co/v2/RenewToken"
+TOKEN_RENEWAL_BUFFER_SECONDS = 120
 
 DEFAULT_CONFIG = {
     "underlying": "NIFTY 50",
@@ -107,6 +118,7 @@ DEFAULT_CONFIG = {
     "use_ma": True,
     "dhan_client_id": "",
     "dhan_access_token": "",
+    "dhan_token_refresh_interval_seconds": 43200,
     "initial_capital": 10000
 }
 
@@ -114,20 +126,44 @@ DEFAULT_CONFIG = {
 # Helpers — file I/O
 # ─────────────────────────────────────────
 def load_config():
-    global config
+    global config, config_mtime, last_dhan_token_renewal_at, last_dhan_token_renewal_attempt_at
     if os.path.exists(CONFIG_FILE):
         with open(CONFIG_FILE) as f:
             config = json.load(f)
+        config_mtime = os.path.getmtime(CONFIG_FILE)
     else:
         config = DEFAULT_CONFIG.copy()
         save_config()
     for key, value in DEFAULT_CONFIG.items():
         config.setdefault(key, value)
+    if config.get("dhan_access_token") and last_dhan_token_renewal_at == 0.0:
+        last_dhan_token_renewal_at = time.time()
+    if config.get("dhan_access_token") and last_dhan_token_renewal_attempt_at == 0.0:
+        last_dhan_token_renewal_attempt_at = time.time()
 
 def save_config():
+    global config_mtime
     os.makedirs(DATA_DIR, exist_ok=True)
     with open(CONFIG_FILE, "w") as f:
         json.dump(config, f, indent=2)
+    config_mtime = os.path.getmtime(CONFIG_FILE)
+
+def reload_config_if_changed():
+    global config_mtime, dhan, last_dhan_token_renewal_at, last_dhan_token_renewal_attempt_at
+    if not os.path.exists(CONFIG_FILE):
+        return
+    latest_mtime = os.path.getmtime(CONFIG_FILE)
+    if config_mtime is None or latest_mtime > config_mtime:
+        old_client_id = str(config.get("dhan_client_id", "")).strip()
+        old_access_token = str(config.get("dhan_access_token", "")).strip()
+        load_config()
+        new_client_id = str(config.get("dhan_client_id", "")).strip()
+        new_access_token = str(config.get("dhan_access_token", "")).strip()
+        if old_client_id != new_client_id or old_access_token != new_access_token:
+            dhan = None
+            last_dhan_token_renewal_at = time.time()
+            last_dhan_token_renewal_attempt_at = time.time()
+            logger.info("Reloaded updated Dhan credentials from config.json.")
 
 def load_trades():
     global trade_log
@@ -159,7 +195,7 @@ def restore_bot_metrics_from_trades():
 def get_token_exp(token):
     try:
         payload = token.split('.')[1]
-        payload += '=' * (4 - len(payload) % 4)  # pad for base64
+        payload += '=' * (-len(payload) % 4)  # pad for base64
         decoded = base64.urlsafe_b64decode(payload)
         data = json.loads(decoded)
         return data.get('exp')
@@ -167,25 +203,157 @@ def get_token_exp(token):
         logger.error(f"Error decoding token: {e}")
         return None
 
-def get_dhan():
-    global dhan
-    client_id = config.get("dhan_client_id", "")
-    access_token = config.get("dhan_access_token", "")
+def token_needs_renewal(access_token, buffer_seconds=TOKEN_RENEWAL_BUFFER_SECONDS):
+    exp = get_token_exp(access_token)
+    if not exp:
+        return False
+    return exp <= (time.time() + buffer_seconds)
+
+def renew_dhan_access_token():
+    global dhan, last_dhan_token_renewal_at, last_dhan_token_renewal_attempt_at
+    client_id = str(config.get("dhan_client_id", "")).strip()
+    access_token = str(config.get("dhan_access_token", "")).strip()
     if not client_id or not access_token:
         return None
 
+    last_dhan_token_renewal_attempt_at = time.time()
+
+    try:
+        if DhanLogin is not None:
+            response = DhanLogin(client_id).renew_token(access_token)
+        else:
+            logger.warning("DhanLogin is unavailable; falling back to the legacy RenewToken request.")
+            response = requests.get(
+                DHAN_RENEW_URL,
+                headers={
+                    "access-token": access_token,
+                    "dhanClientId": client_id,
+                },
+                timeout=30,
+            )
+            response.raise_for_status()
+            response = response.json()
+    except Exception as e:
+        logger.warning("Dhan token renewal failed: %s", e)
+        return None
+
+    if isinstance(response, str):
+        new_token = response.strip()
+    elif isinstance(response, dict):
+        new_token = (
+            response.get("token")
+            or response.get("accessToken")
+            or response.get("access_token")
+            or ((response.get("data") or {}).get("accessToken") if isinstance(response.get("data"), dict) else None)
+        )
+    else:
+        new_token = getattr(response, "accessToken", None) or getattr(response, "access_token", None)
+
+    if not new_token:
+        logger.warning("Dhan token renewal did not return a new access token: %s", response)
+        return None
+
+    config["dhan_access_token"] = new_token
+    save_config()
+    dhan = None
+    last_dhan_token_renewal_at = time.time()
+    logger.info(
+        "Dhan access token renewed and saved to config at %s.",
+        datetime.datetime.now().isoformat(timespec="seconds")
+    )
+    return new_token
+
+def get_dhan():
+    global dhan
+    reload_config_if_changed()
+    client_id = str(config.get("dhan_client_id", "")).strip()
+    access_token = str(config.get("dhan_access_token", "")).strip()
+    if not client_id or not access_token:
+        return None
+
+    refresh_interval = max(0, int(config.get("dhan_token_refresh_interval_seconds", 43200) or 0))
+    last_refresh_event_at = max(last_dhan_token_renewal_at, last_dhan_token_renewal_attempt_at)
+    should_force_refresh = (
+        refresh_interval > 0 and
+        last_refresh_event_at > 0.0 and
+        (time.time() - last_refresh_event_at) >= refresh_interval
+    )
+
+    if should_force_refresh or token_needs_renewal(access_token):
+        renewed_token = renew_dhan_access_token()
+        if renewed_token:
+            access_token = renewed_token
+        elif exp := get_token_exp(access_token):
+            if exp > time.time():
+                logger.info("Continuing with existing Dhan token because renewal failed but the current token is still unexpired.")
+
     exp = get_token_exp(access_token)
     if exp and exp < time.time():
-        logger.warning("Dhan access token expired")
+        logger.warning("Dhan access token expired and could not be renewed")
         return None
 
     if (
         dhan is None or
-        str(getattr(dhan, "client_id", "")) != str(client_id) or
-        str(getattr(dhan, "access_token", "")) != str(access_token)
+        str(getattr(dhan, "_client_id", "")) != str(client_id) or
+        str(getattr(dhan, "_access_token", "")) != str(access_token)
     ):
-        dhan = dhanhq.dhanhq(client_id, access_token)
+        dhan_context = DhanContext(client_id, access_token)
+        dhan = dhanhq(dhan_context)
+        dhan._client_id = client_id
+        dhan._access_token = access_token
     return dhan
+
+def get_dhan_status():
+    reload_config_if_changed()
+    access_token = str(config.get("dhan_access_token", "")).strip()
+    exp = get_token_exp(access_token) if access_token else None
+    now = time.time()
+    seconds_until_expiry = int(exp - now) if exp else None
+    refresh_interval = max(0, int(config.get("dhan_token_refresh_interval_seconds", 43200) or 0))
+    should_force_refresh = (
+        refresh_interval > 0 and
+        last_dhan_token_renewal_at > 0.0 and
+        (now - last_dhan_token_renewal_at) >= refresh_interval
+    )
+    needs_renewal = token_needs_renewal(access_token) if access_token else False
+    return {
+        "has_token": bool(access_token),
+        "client_id": str(config.get("dhan_client_id", "")).strip(),
+        "expires_at": datetime.datetime.fromtimestamp(exp).isoformat() if exp else None,
+        "seconds_until_expiry": seconds_until_expiry,
+        "renewal_buffer_seconds": TOKEN_RENEWAL_BUFFER_SECONDS,
+        "refresh_interval_seconds": refresh_interval,
+        "last_renewal_at": (
+            datetime.datetime.fromtimestamp(last_dhan_token_renewal_at).isoformat()
+            if last_dhan_token_renewal_at > 0.0 else None
+        ),
+        "last_renewal_attempt_at": (
+            datetime.datetime.fromtimestamp(last_dhan_token_renewal_attempt_at).isoformat()
+            if last_dhan_token_renewal_attempt_at > 0.0 else None
+        ),
+        "should_force_refresh": should_force_refresh,
+        "needs_renewal_now": needs_renewal,
+    }
+
+def dhan_token_renewer_loop():
+    while True:
+        try:
+            reload_config_if_changed()
+            client_id = str(config.get("dhan_client_id", "")).strip()
+            access_token = str(config.get("dhan_access_token", "")).strip()
+            refresh_interval = max(0, int(config.get("dhan_token_refresh_interval_seconds", 43200) or 0))
+            if client_id and access_token and refresh_interval > 0:
+                last_refresh_event_at = max(last_dhan_token_renewal_at, last_dhan_token_renewal_attempt_at)
+                if last_refresh_event_at > 0.0 and (time.time() - last_refresh_event_at) >= refresh_interval:
+                    logger.info("Dhan token renewer interval reached; attempting renewal.")
+                    renew_dhan_access_token()
+        except Exception as e:
+            logger.warning("Dhan token renewer loop error: %s", e)
+        time.sleep(5)
+
+def start_dhan_token_renewer():
+    thread = threading.Thread(target=dhan_token_renewer_loop, daemon=True)
+    thread.start()
 
 def save_trades():
     os.makedirs("logs", exist_ok=True)
@@ -1438,7 +1606,10 @@ def api_state():
 
 @app.route("/api/dhan/status")
 def api_dhan_status():
-    return jsonify(collector_state)
+    return jsonify({
+        "collector": collector_state,
+        "token": get_dhan_status(),
+    })
 
 @app.route("/api/data/atm")
 def api_atm_data():
@@ -1492,10 +1663,13 @@ def api_test_connection():
         if not dhan:
             return jsonify({"ok": False, "msg": "Dhan credentials not set or access token expired"})
         limits = dhan.get_fund_limits()
-        if limits.get("status") == "success":
-            return jsonify({"ok": True, "msg": "Connected to Dhan", "data": limits["data"]})
-        else:
-            return jsonify({"ok": False, "msg": "Connection failed", "data": limits})
+        if isinstance(limits, dict) and (
+            limits.get("status") == "success" or
+            "dhanClientId" in limits or
+            "availabelBalance" in limits
+        ):
+            return jsonify({"ok": True, "msg": "Connected to Dhan", "data": limits.get("data", limits)})
+        return jsonify({"ok": False, "msg": "Connection failed", "data": limits})
     except Exception as e:
         return jsonify({"ok": False, "msg": str(e)})
 
@@ -1576,6 +1750,7 @@ if __name__ == "__main__":
     restore_bot_metrics_from_trades()
     prefetch_nifty_history()
     prefetch_intraday_spot_history()
+    start_dhan_token_renewer()
     start_dhan_data_collector()
     print("\n" + "="*55)
     print("  Nifty Options Algo Bot — Server starting")

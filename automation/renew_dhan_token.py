@@ -3,6 +3,11 @@ from pathlib import Path
 
 import requests
 
+try:
+    from dhanhq import DhanLogin
+except ImportError:
+    DhanLogin = None
+
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "data" / "config.json"
@@ -26,17 +31,24 @@ def main():
     if not client_id or not access_token:
         raise SystemExit("Config must contain dhan_client_id and dhan_access_token.")
 
-    resp = requests.get(
-        RENEW_URL,
-        headers={
-            "access-token": access_token,
-            "dhanClientId": client_id,
-        },
-        timeout=30,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    new_token = data.get("accessToken")
+    if DhanLogin is not None:
+        data = DhanLogin(client_id).renew_token(access_token)
+    else:
+        resp = requests.get(
+            RENEW_URL,
+            headers={
+                "access-token": access_token,
+                "dhanClientId": client_id,
+            },
+            timeout=30,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+
+    if isinstance(data, str):
+        data = {"accessToken": data}
+
+    new_token = data.get("token") or data.get("accessToken") or data.get("access_token")
     if not new_token:
         raise SystemExit(f"RenewToken response did not include accessToken: {data}")
 
