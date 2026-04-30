@@ -302,6 +302,70 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
             </div>
           </div>
         </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px">
+          <div class="card">
+            <div class="card-title">ATM Call (CE)</div>
+            <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+              <div style="font-size:24px;font-weight:700" id="dash-ce-price">â€”</div>
+              <div style="font-size:12px;color:var(--text2);text-align:right" id="dash-ce-meta">Waiting for ATM CE...</div>
+            </div>
+            <div class="chart-wrap" style="height:140px;margin-top:10px">
+              <canvas id="ceChart" role="img" aria-label="ATM CE price chart">ATM CE chart</canvas>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">ATM Put (PE)</div>
+            <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+              <div style="font-size:24px;font-weight:700" id="dash-pe-price">â€”</div>
+              <div style="font-size:12px;color:var(--text2);text-align:right" id="dash-pe-meta">Waiting for ATM PE...</div>
+            </div>
+            <div class="chart-wrap" style="height:140px;margin-top:10px">
+              <canvas id="peChart" role="img" aria-label="ATM PE price chart">ATM PE chart</canvas>
+            </div>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:14px">
+          <div class="card">
+            <div class="card-title">1 ITM Call (CE)</div>
+            <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+              <div style="font-size:20px;font-weight:700" id="dash-itm-ce-price">--</div>
+              <div style="font-size:12px;color:var(--text2);text-align:right" id="dash-itm-ce-meta">Waiting...</div>
+            </div>
+            <div class="chart-wrap" style="height:110px;margin-top:10px">
+              <canvas id="itmCeChart" role="img" aria-label="1 ITM CE price chart">1 ITM CE chart</canvas>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">1 ITM Put (PE)</div>
+            <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+              <div style="font-size:20px;font-weight:700" id="dash-itm-pe-price">--</div>
+              <div style="font-size:12px;color:var(--text2);text-align:right" id="dash-itm-pe-meta">Waiting...</div>
+            </div>
+            <div class="chart-wrap" style="height:110px;margin-top:10px">
+              <canvas id="itmPeChart" role="img" aria-label="1 ITM PE price chart">1 ITM PE chart</canvas>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">1 OTM Call (CE)</div>
+            <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+              <div style="font-size:20px;font-weight:700" id="dash-otm-ce-price">--</div>
+              <div style="font-size:12px;color:var(--text2);text-align:right" id="dash-otm-ce-meta">Waiting...</div>
+            </div>
+            <div class="chart-wrap" style="height:110px;margin-top:10px">
+              <canvas id="otmCeChart" role="img" aria-label="1 OTM CE price chart">1 OTM CE chart</canvas>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">1 OTM Put (PE)</div>
+            <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+              <div style="font-size:20px;font-weight:700" id="dash-otm-pe-price">--</div>
+              <div style="font-size:12px;color:var(--text2);text-align:right" id="dash-otm-pe-meta">Waiting...</div>
+            </div>
+            <div class="chart-wrap" style="height:110px;margin-top:10px">
+              <canvas id="otmPeChart" role="img" aria-label="1 OTM PE price chart">1 OTM PE chart</canvas>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- PAPER TRADING -->
@@ -469,7 +533,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
       <div id="panel-strategy" class="panel">
         <div class="card">
           <div class="card-title">Instrument</div>
-          <div class="form-row col4">
+          <div class="form-row col3">
             <div class="form-group"><label>Underlying</label>
               <select id="cfg-underlying"><option>NIFTY 50</option><option>BANKNIFTY</option><option>FINNIFTY</option></select>
             </div>
@@ -479,7 +543,6 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
             <div class="form-group"><label>Strike type</label>
               <select id="cfg-strike"><option value="ATM">ATM</option><option value="1OTM">1 OTM</option><option value="2OTM">2 OTM</option><option value="1ITM">1 ITM</option></select>
             </div>
-            <div class="form-group"><label>Lots</label><input type="number" id="cfg-lots" value="1" min="1"></div>
           </div>
           <div class="form-group" style="margin-bottom:12px"><label>Option type trigger</label>
             <div class="toggle-group" style="max-width:320px">
@@ -494,8 +557,8 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           <div class="card-title">Risk Management</div>
           <div class="range-row"><label>Stop Loss %</label><input type="range" min="5" max="50" step="5" id="cfg-sl" value="10" oninput="document.getElementById('v-sl').textContent=this.value+'%'"><span class="range-val" id="v-sl">10%</span></div>
           <div class="range-row"><label>Target %</label><input type="range" min="10" max="100" step="10" id="cfg-tp" value="30" oninput="document.getElementById('v-tp').textContent=this.value+'%'"><span class="range-val" id="v-tp">30%</span></div>
-          <div class="range-row"><label>Trailing SL %</label><input type="range" min="0" max="20" step="5" id="cfg-tsl" value="5" oninput="document.getElementById('v-tsl').textContent=this.value+'%'"><span class="range-val" id="v-tsl">5%</span></div>
-          <div class="range-row"><label>Max daily loss ₹</label><input type="range" min="1000" max="20000" step="1000" id="cfg-mdl" value="1000" oninput="document.getElementById('v-mdl').textContent='₹'+Number(this.value).toLocaleString('en-IN')"><span class="range-val" id="v-mdl">₹1,000</span></div>
+          <div class="range-row"><label>Trailing SL %</label><input type="range" min="0" max="20" step="1" id="cfg-tsl" value="5" oninput="document.getElementById('v-tsl').textContent=this.value+'%'"><span class="range-val" id="v-tsl">5%</span></div>
+          <div class="range-row"><label>Max daily loss %</label><input type="range" min="5" max="25" step="5" id="cfg-mdl" value="10" oninput="document.getElementById('v-mdl').textContent=this.value+'%'"><span class="range-val" id="v-mdl">10%</span></div>
         </div>
 
         <div class="card">
@@ -597,9 +660,11 @@ python app.py</div>
 const API = '';
 let priceHistory = [];
 let paperPnlHistory = [0];
-let priceChart, signalChart, paperChart, eqChart, pnlChart;
+let priceChart, signalChart, paperChart, eqChart, pnlChart, ceChart, peChart, itmCeChart, itmPeChart, otmCeChart, otmPeChart;
 let optType = 'AUTO', sigLogic = '2of3';
 let tradeMode = 'paper';
+let tradeModeHydrated = false;
+let tradeModeUserSelected = false;
 let atmChart, atmCandleSeries;
 
 // ── Navigation ──
@@ -636,6 +701,24 @@ function initPaperChart() {
     data: { labels: ['0'], datasets: [{ label: 'P&L', data: [0], borderColor: '#3fb950', backgroundColor: 'rgba(63,185,80,0.08)', borderWidth: 1.5, pointRadius: 0, fill: true, tension: 0.4 }] },
     options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { display: false }, y: { ticks: { callback: v => '₹' + v.toLocaleString('en-IN'), font: { size: 10 }, color: '#8b949e' }, grid: { color: 'rgba(255,255,255,0.04)' } } } }
   });
+}
+function createOptionChart(canvasId, color) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d');
+  return new Chart(ctx, {
+    type: 'line',
+    data: { labels: [], datasets: [{ data: [], borderColor: color, backgroundColor: color + '22', borderWidth: 1.6, pointRadius: 0, fill: true, tension: 0.28 }] },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { maxTicksLimit: 6, font: { size: 10 }, color: '#8b949e' }, grid: { display: false } }, y: { ticks: { font: { size: 10 }, color: '#8b949e' }, grid: { color: 'rgba(255,255,255,0.04)' } } } }
+  });
+}
+function initOptionCharts() {
+  if (!ceChart) ceChart = createOptionChart('ceChart', '#58a6ff');
+  if (!peChart) peChart = createOptionChart('peChart', '#f85149');
+  if (!itmCeChart) itmCeChart = createOptionChart('itmCeChart', '#58a6ff');
+  if (!itmPeChart) itmPeChart = createOptionChart('itmPeChart', '#f85149');
+  if (!otmCeChart) otmCeChart = createOptionChart('otmCeChart', '#58a6ff');
+  if (!otmPeChart) otmPeChart = createOptionChart('otmPeChart', '#f85149');
 }
 function initAtmChart() {
   const container = document.getElementById('atm-candle-chart');
@@ -692,10 +775,76 @@ function updatePaperChart(pnl) {
 }
 
 // ── Format helpers ──
+function updateOptionCharts(rows, latest) {
+  initOptionCharts();
+  const cleanRows = (rows || []).filter(r => r.ce_close != null || r.pe_close != null);
+  const labels = cleanRows.map(r => {
+    const dt = new Date(String(r.timestamp).replace(' ', 'T'));
+    return Number.isNaN(dt.getTime()) ? String(r.timestamp).slice(11, 16) : dt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  });
+  if (ceChart) {
+    ceChart.data.labels = labels;
+    ceChart.data.datasets[0].data = cleanRows.map(r => r.ce_close != null ? Number(r.ce_close) : null);
+    ceChart.update('none');
+  }
+  if (peChart) {
+    peChart.data.labels = labels;
+    peChart.data.datasets[0].data = cleanRows.map(r => r.pe_close != null ? Number(r.pe_close) : null);
+    peChart.update('none');
+  }
+  document.getElementById('dash-ce-price').textContent = latest?.ce_close != null ? 'â‚¹' + Number(latest.ce_close).toFixed(2) : 'â€”';
+  document.getElementById('dash-pe-price').textContent = latest?.pe_close != null ? 'â‚¹' + Number(latest.pe_close).toFixed(2) : 'â€”';
+  document.getElementById('dash-ce-meta').textContent = latest ? `${latest.ce_symbol || 'ATM CE'} | Strike ${latest.atm_strike ?? '--'} | ${latest.timestamp}` : 'Waiting for ATM CE...';
+  document.getElementById('dash-pe-meta').textContent = latest ? `${latest.pe_symbol || 'ATM PE'} | Strike ${latest.atm_strike ?? '--'} | ${latest.timestamp}` : 'Waiting for ATM PE...';
+}
+
 function fmtRs(v) {
   const n = Number(v || 0);
   const sign = n > 0 ? '+' : n < 0 ? '-' : '';
   return sign + '₹' + Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+}
+function rs2(v) {
+  return v != null ? 'Rs. ' + Number(v).toFixed(2) : '--';
+}
+function updateSingleOptionChart(chart, rows, closeKey) {
+  if (!chart) return;
+  const cleanRows = (rows || []).filter(r => r[closeKey] != null);
+  chart.data.labels = cleanRows.map(r => {
+    const dt = new Date(String(r.timestamp).replace(' ', 'T'));
+    return Number.isNaN(dt.getTime()) ? String(r.timestamp).slice(11, 16) : dt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  });
+  chart.data.datasets[0].data = cleanRows.map(r => Number(r[closeKey]));
+  chart.update('none');
+}
+function updateOptionTile(latest, prefix, title, priceId, metaId) {
+  const priceEl = document.getElementById(priceId);
+  const metaEl = document.getElementById(metaId);
+  if (!priceEl || !metaEl) return;
+  priceEl.textContent = rs2(latest?.[`${prefix}_close`]);
+  const symbol = latest?.[`${prefix}_symbol`] || title;
+  const strike = latest?.[`${prefix}_strike`] ?? latest?.atm_strike ?? '--';
+  metaEl.textContent = latest?.[`${prefix}_close`] != null ? `${symbol} | Strike ${strike}` : 'No collected data';
+}
+function updateOptionCharts(rows, latest) {
+  initOptionCharts();
+  updateSingleOptionChart(ceChart, rows, 'ce_close');
+  updateSingleOptionChart(peChart, rows, 'pe_close');
+  updateSingleOptionChart(itmCeChart, rows, 'itm_ce_close');
+  updateSingleOptionChart(itmPeChart, rows, 'itm_pe_close');
+  updateSingleOptionChart(otmCeChart, rows, 'otm_ce_close');
+  updateSingleOptionChart(otmPeChart, rows, 'otm_pe_close');
+
+  updateOptionTile(latest, 'ce', 'ATM CE', 'dash-ce-price', 'dash-ce-meta');
+  updateOptionTile(latest, 'pe', 'ATM PE', 'dash-pe-price', 'dash-pe-meta');
+  updateOptionTile(latest, 'itm_ce', '1 ITM CE', 'dash-itm-ce-price', 'dash-itm-ce-meta');
+  updateOptionTile(latest, 'itm_pe', '1 ITM PE', 'dash-itm-pe-price', 'dash-itm-pe-meta');
+  updateOptionTile(latest, 'otm_ce', '1 OTM CE', 'dash-otm-ce-price', 'dash-otm-ce-meta');
+  updateOptionTile(latest, 'otm_pe', '1 OTM PE', 'dash-otm-pe-price', 'dash-otm-pe-meta');
+}
+function fmtRs(v) {
+  const n = Number(v || 0);
+  const sign = n > 0 ? '+' : n < 0 ? '-' : '';
+  return sign + 'Rs. ' + Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 }
 function pnlClass(v) { return v > 0 ? 'pnl-pos' : v < 0 ? 'pnl-neg' : ''; }
 function sigClass(s) { return s === 'bullish' ? 'sig-bull' : s === 'bearish' ? 'sig-bear' : 'sig-neutral'; }
@@ -805,13 +954,14 @@ async function refreshStoredDataPanel() {
     document.getElementById('atm-last-close').textContent = data.latest ? Number(data.latest.close).toFixed(2) : '--';
     document.getElementById('atm-last-strike').textContent = data.latest?.atm_strike ?? '--';
     document.getElementById('atm-source-file').textContent = (data.file || '').split(/[\\/]/).slice(-2).join('/');
-    const latestCe = data.latest?.ce_close != null ? Number(data.latest.ce_close).toFixed(2) : 'NA';
-    const latestPe = data.latest?.pe_close != null ? Number(data.latest.pe_close).toFixed(2) : 'NA';
-    document.getElementById('atm-meta').textContent = data.latest
-      ? `Latest stored bar: ${data.latest.timestamp} | CE ${data.latest.ce_symbol || '--'}: ${latestCe} | PE ${data.latest.pe_symbol || '--'}: ${latestPe}`
-      : 'No stored bars available';
+      const latestCe = data.latest?.ce_close != null ? Number(data.latest.ce_close).toFixed(2) : 'NA';
+      const latestPe = data.latest?.pe_close != null ? Number(data.latest.pe_close).toFixed(2) : 'NA';
+      document.getElementById('atm-meta').textContent = data.latest
+        ? `Latest stored bar: ${data.latest.timestamp} | CE ${data.latest.ce_symbol || '--'}: ${latestCe} | PE ${data.latest.pe_symbol || '--'}: ${latestPe}`
+        : 'No stored bars available';
+      updateOptionCharts(rows, data.latest);
 
-    const tableRows = rows.slice(-20).reverse();
+      const tableRows = rows.slice(-20).reverse();
     document.getElementById('atm-table-body').innerHTML = tableRows.map(r => `
       <tr>
         <td style="color:#8b949e">${r.timestamp}</td>
@@ -898,14 +1048,20 @@ function updateDashboard(s) {
   // Status
   const dot = document.getElementById('status-dot');
   const txt = document.getElementById('status-text');
-  if (s.running) {
+  if (s.running || s.blocked_reason) {
     dot.className = s.blocked_reason ? 'dot blocked' : 'dot running';
     const label = s.mode === 'live' ? 'Real' : 'Paper';
     txt.textContent = s.blocked_reason ? `${label} Blocked` : `${label} Running`;
   } else {
     dot.className = 'dot'; txt.textContent = 'Idle';
   }
-  tradeMode = s.mode || tradeMode;
+  if (s.running) {
+    tradeMode = s.mode || tradeMode;
+    tradeModeHydrated = true;
+  } else if (!tradeModeHydrated && !tradeModeUserSelected) {
+    tradeMode = s.mode || tradeMode;
+    tradeModeHydrated = true;
+  }
   syncTradeModeControls();
   document.getElementById('btn-start').style.display = s.running ? 'none' : '';
   document.getElementById('btn-stop').style.display = s.running ? '' : 'none';
@@ -946,6 +1102,10 @@ function updatePaperPanel(s) {
   if (s.open_position) {
     const p = s.open_position;
     const unreal = p.unrealized || 0;
+    const pnlSource = p.pnl_source || 'Live LTP';
+    const refreshedAt = p.broker_position_updated_at
+      ? new Date(p.broker_position_updated_at).toLocaleTimeString('en-IN')
+      : null;
     posEl.innerHTML = `<div class="position-card">
       <div class="pos-header">
         <span class="badge badge-${p.option_type.toLowerCase()}">${p.option_type}</span>
@@ -954,6 +1114,7 @@ function updatePaperPanel(s) {
       <div class="pos-row"><span class="pos-key">Entry price</span><span class="pos-val">₹${p.entry_price}</span></div>
       <div class="pos-row"><span class="pos-key">Current price</span><span class="pos-val">₹${(p.current_price || p.entry_price).toFixed(2)}</span></div>
       <div class="pos-row"><span class="pos-key">Qty</span><span class="pos-val">${p.qty}</span></div>
+      <div class="pos-row"><span class="pos-key">P&L source</span><span class="pos-val">${pnlSource}${refreshedAt ? ' @ ' + refreshedAt : ''}</span></div>
       <div class="pos-row" style="border:none"><span class="pos-key">Unrealized P&L</span><span class="pos-val ${pnlClass(unreal)}">${fmtRs(unreal)}</span></div>
     </div>`;
   } else {
@@ -1035,16 +1196,28 @@ function syncTradeModeControls() {
 }
 function setTradeMode(mode) {
   tradeMode = mode === 'live' ? 'live' : 'paper';
+  tradeModeUserSelected = true;
   syncTradeModeControls();
 }
 async function startBot() {
   if (tradeMode === 'live' && !confirm('Start the bot in REAL trading mode? Live orders may be placed if the broker integration is active.')) return;
-  await fetch(API + '/api/bot/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: tradeMode }) });
+  const res = await fetch(API + '/api/bot/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: tradeMode }) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) {
+    alert(data.msg || 'Could not start bot');
+    return;
+  }
   document.getElementById('btn-start').style.display = 'none';
   document.getElementById('btn-stop').style.display = '';
+  await pollState();
 }
 async function stopBot() {
-  await fetch(API + '/api/bot/stop', { method: 'POST' });
+  const res = await fetch(API + '/api/bot/stop', { method: 'POST' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) {
+    alert(data.msg || 'Could not stop bot');
+    return;
+  }
   document.getElementById('btn-stop').style.display = 'none';
   document.getElementById('btn-start').style.display = '';
   await pollState();
@@ -1074,15 +1247,14 @@ async function loadConfig() {
   document.getElementById('cfg-underlying').value = cfg.underlying || 'NIFTY 50';
   document.getElementById('cfg-expiry').value = cfg.expiry || 'weekly';
   document.getElementById('cfg-strike').value = cfg.strike_type || 'ATM';
-  document.getElementById('cfg-lots').value = cfg.lots ?? 1;
   document.getElementById('cfg-sl').value = cfg.sl_pct ?? 10;
   document.getElementById('v-sl').textContent = `${document.getElementById('cfg-sl').value}%`;
   document.getElementById('cfg-tp').value = cfg.tp_pct ?? 30;
   document.getElementById('v-tp').textContent = `${document.getElementById('cfg-tp').value}%`;
   document.getElementById('cfg-tsl').value = cfg.trailing_sl_pct ?? 5;
   document.getElementById('v-tsl').textContent = `${document.getElementById('cfg-tsl').value}%`;
-  document.getElementById('cfg-mdl').value = cfg.max_daily_loss ?? 1000;
-  document.getElementById('v-mdl').textContent = '₹' + Number(document.getElementById('cfg-mdl').value).toLocaleString('en-IN');
+  document.getElementById('cfg-mdl').value = cfg.max_daily_loss_pct ?? 10;
+  document.getElementById('v-mdl').textContent = `${document.getElementById('cfg-mdl').value}%`;
   document.getElementById('cfg-bo').value = cfg.breakout_bars ?? 20;
   document.getElementById('v-bo').textContent = document.getElementById('cfg-bo').value;
   document.getElementById('cfg-rsi-ob').value = cfg.rsi_overbought ?? 70;
@@ -1108,12 +1280,11 @@ async function saveConfig() {
     underlying: document.getElementById('cfg-underlying').value,
     expiry: document.getElementById('cfg-expiry').value,
     strike_type: document.getElementById('cfg-strike').value,
-    lots: parseInt(document.getElementById('cfg-lots').value),
     option_type: optType,
     sl_pct: parseInt(document.getElementById('cfg-sl').value),
     tp_pct: parseInt(document.getElementById('cfg-tp').value),
-    trailing_sl_pct: parseInt(document.getElementById('cfg-tsl').value),
-    max_daily_loss: parseInt(document.getElementById('cfg-mdl').value),
+    trailing_sl_pct: parseFloat(document.getElementById('cfg-tsl').value),
+    max_daily_loss_pct: parseInt(document.getElementById('cfg-mdl').value),
     breakout_bars: parseInt(document.getElementById('cfg-bo').value),
     rsi_overbought: parseInt(document.getElementById('cfg-rsi-ob').value),
     rsi_oversold: parseInt(document.getElementById('cfg-rsi-os').value),
@@ -1235,13 +1406,13 @@ function copyBotCode() {
 
 // ── Init ──
 window.onload = () => {
-  initPriceChart(); initSignalChart(); initPaperChart(); initAtmChart();
+  initPriceChart(); initSignalChart(); initPaperChart(); initOptionCharts(); initAtmChart();
   syncTradeModeControls();
   loadConfig();
   pollState(); pollTrades();
   pollDhanConnection();
   loadAtmData();
-  setInterval(pollState, 3000);
+  setInterval(pollState, 10000);
   setInterval(pollTrades, 5000);
   setInterval(pollDhanConnection, 15000);
   setInterval(loadAtmData, 15000);
@@ -1249,3 +1420,5 @@ window.onload = () => {
 </script>
 </body>
 </html>
+
+

@@ -101,7 +101,7 @@ DEFAULT_CONFIG = {
     "sl_pct": 10,
     "tp_pct": 50,
     "trailing_sl_pct": 0,
-    "max_daily_loss": 1000,
+    "max_daily_loss_pct": 10,
     "rsi_period": 14,
     "rsi_overbought": 65,
     "rsi_oversold": 35,
@@ -116,9 +116,13 @@ DEFAULT_CONFIG = {
     "use_breakout": True,
     "use_rsi": False,
     "use_ma": True,
+    "auto_start_bot_on_launch": True,
+    "auto_start_mode": "paper",
+    "auto_start_time": "09:15",
     "dhan_client_id": "",
     "dhan_access_token": "",
     "dhan_token_refresh_interval_seconds": 43200,
+    "live_order_product_type": "INTRADAY",
     "initial_capital": 10000
 }
 
@@ -136,6 +140,10 @@ def load_config():
         save_config()
     for key, value in DEFAULT_CONFIG.items():
         config.setdefault(key, value)
+    if "max_daily_loss_pct" not in config:
+        legacy_abs = safe_float(config.get("max_daily_loss"))
+        config["max_daily_loss_pct"] = 10 if legacy_abs is None else 10
+    config.pop("max_daily_loss", None)
     if config.get("dhan_access_token") and last_dhan_token_renewal_at == 0.0:
         last_dhan_token_renewal_at = time.time()
     if config.get("dhan_access_token") and last_dhan_token_renewal_attempt_at == 0.0:
@@ -191,6 +199,59 @@ def restore_bot_metrics_from_trades():
     bot_state["total_trades"] = len(realized_trades)
     bot_state["trades_today"] = len(today_realized)
     bot_state["wins"] = sum(1 for t in realized_trades if (safe_float(t.get("pnl"), 0.0) or 0.0) > 0)
+
+def restore_open_position_from_trades():
+    open_trade = None
+    ordered_trades = sorted(
+        [t for t in trade_log if isinstance(t, dict)],
+        key=lambda t: (
+            safe_float(t.get("id"), 0) or 0,
+            str(t.get("timestamp") or ""),
+        ),
+    )
+
+    for trade in ordered_trades:
+        trade_type = str(trade.get("type") or "").upper()
+        if trade_type == "ENTRY":
+            open_trade = trade
+        elif trade_type == "EXIT":
+            open_trade = None
+
+    if not open_trade:
+        bot_state["open_position"] = None
+        return
+
+    entry_price = round(safe_float(open_trade.get("entry_price"), 0.0) or 0.0, 2)
+    current_price = round(safe_float(open_trade.get("current_price"), entry_price) or entry_price, 2)
+    qty = int(safe_float(open_trade.get("qty"), 0) or 0)
+    lot_size = int(safe_float(config.get("lot_size"), 75) or 75)
+
+    bot_state["mode"] = str(open_trade.get("mode") or bot_state.get("mode") or "paper")
+    bot_state["open_position"] = {
+        "option_type": open_trade.get("option_type"),
+        "strike": open_trade.get("strike"),
+        "security_id": str(open_trade.get("security_id") or ""),
+        "expiry": open_trade.get("expiry"),
+        "entry_price": entry_price,
+        "current_price": current_price,
+        "peak_price": current_price,
+        "qty": qty,
+        "lots": max(1, qty // lot_size) if qty > 0 and lot_size > 0 else 1,
+        "unrealized": round((current_price - entry_price) * qty, 2),
+        "entry_time": open_trade.get("timestamp"),
+        "entry_order_id": open_trade.get("entry_order_id"),
+        "entry_order_status": open_trade.get("entry_order_status"),
+        "entry_order_response": open_trade.get("entry_order_response"),
+        "super_order_id": open_trade.get("super_order_id"),
+        "super_order_prices": open_trade.get("super_order_prices") or {},
+        "pnl_source": "Restored from trade log",
+    }
+    logger.info(
+        "Restored open %s %s position from trade log entry id=%s.",
+        bot_state["open_position"].get("option_type"),
+        bot_state["open_position"].get("strike"),
+        open_trade.get("id"),
+    )
 
 def get_token_exp(token):
     try:
@@ -335,6 +396,50 @@ def get_dhan_status():
         "needs_renewal_now": needs_renewal,
     }
 
+def start_bot(mode="paper"):
+    if bot_state["running"]:
+        return False
+    bot_state["mode"] = mode
+    bot_state["running"] = True
+    bot_state["status"] = "starting"
+    thread = threading.Thread(target=bot_loop, daemon=True)
+    thread.start()
+    logger.info("Bot started in %s mode", bot_state["mode"])
+    return True
+
+def auto_start_bot_at_configured_time():
+    if not config.get("auto_start_bot_on_launch", True):
+        return
+
+    mode = str(config.get("auto_start_mode", "paper")).strip() or "paper"
+    start_at = str(config.get("auto_start_time", "09:15")).strip() or "09:15"
+
+    try:
+        hour, minute = map(int, start_at.split(":"))
+    except Exception:
+        logger.warning("Invalid auto_start_time '%s'; starting bot immediately.", start_at)
+        start_bot(mode=mode)
+        return
+
+    now = datetime.datetime.now()
+    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+    if now >= target:
+        logger.info("Auto-start time %s has already passed; starting bot now.", start_at)
+        start_bot(mode=mode)
+        return
+
+    delay_seconds = max(0, int((target - now).total_seconds()))
+
+    def delayed_start():
+        logger.info("Auto-starting bot in %s mode at %s.", mode, start_at)
+        start_bot(mode=mode)
+
+    timer = threading.Timer(delay_seconds, delayed_start)
+    timer.daemon = True
+    timer.start()
+    logger.info("Scheduled bot auto-start in %s mode for %s.", mode, start_at)
+
 def dhan_token_renewer_loop():
     while True:
         try:
@@ -470,6 +575,15 @@ def safe_float(value, default=None):
         return float(value)
     except Exception:
         return default
+
+def first_safe_float(data, *keys, default=None):
+    if not isinstance(data, dict):
+        return default
+    for key in keys:
+        value = safe_float(data.get(key))
+        if value is not None:
+            return value
+    return default
 
 def parse_dhan_error(response):
     if not isinstance(response, dict):
@@ -936,7 +1050,7 @@ def compute_signals(prices, cfg=None):
 # ─────────────────────────────────────────
 # Paper trading engine
 # ─────────────────────────────────────────
-def add_trade(trade_type, option_type, strike, entry_price, exit_price, qty, pnl, reason):
+def add_trade(trade_type, option_type, strike, entry_price, exit_price, qty, pnl, reason, extra=None):
     entry = {
         "id": len(trade_log) + 1,
         "timestamp": datetime.datetime.now().isoformat(),
@@ -950,12 +1064,31 @@ def add_trade(trade_type, option_type, strike, entry_price, exit_price, qty, pnl
         "reason": reason,
         "mode": bot_state["mode"]
     }
+    if isinstance(extra, dict):
+        entry.update(extra)
     trade_log.insert(0, entry)
     save_trades()
     return entry
 
 def get_atm_strike(price):
     return round(price / 50) * 50
+
+def get_selected_strike(base_strike, option_type, strike_type="ATM"):
+    strike = int(round(safe_float(base_strike, 0) or 0))
+    if strike <= 0:
+        return strike
+
+    step = 50
+    normalized_type = str(strike_type or "ATM").strip().upper()
+    offsets = {
+        "ATM": 0,
+        "1OTM": 1,
+        "2OTM": 2,
+        "1ITM": -1,
+    }
+    offset = offsets.get(normalized_type, 0)
+    direction = 1 if str(option_type).upper() == "CE" else -1
+    return strike + (offset * direction * step)
 
 def get_stored_spot_history():
     path = DATA_ATM_5M_FILE if os.path.exists(DATA_ATM_5M_FILE) else ATM_SPOT_5M_FILE
@@ -1002,6 +1135,63 @@ def get_live_dhan_ltp(exchange_segment, security_id):
     ltp_rate_limit_until.pop(cache_key, None)
     return extract_dhan_ltp(response, exchange_segment, security_id)
 
+def get_dhan_position_rows():
+    dhan_client = get_dhan()
+    if not dhan_client:
+        raise RuntimeError("Dhan credentials are not configured.")
+    response = dhan_client.get_positions()
+    if isinstance(response, dict) and response.get("status") != "success":
+        raise RuntimeError(parse_dhan_error(response))
+    data = response.get("data", response) if isinstance(response, dict) else response
+    return data if isinstance(data, list) else []
+
+def find_dhan_position_for_open_position(position):
+    wanted_security_id = str(position.get("security_id") or "").strip()
+    if not wanted_security_id:
+        return None
+
+    for row in get_dhan_position_rows():
+        if not isinstance(row, dict):
+            continue
+        row_security_id = str(
+            row.get("securityId") or
+            row.get("security_id") or
+            row.get("instrumentId") or
+            row.get("instrument_id") or
+            ""
+        ).strip()
+        if row_security_id == wanted_security_id:
+            net_qty = first_safe_float(row, "netQty", "netQuantity", "quantity", default=0.0) or 0.0
+            if net_qty != 0:
+                return row
+    return None
+
+def apply_broker_position_snapshot(position, broker_position, refreshed_at):
+    ltp = first_safe_float(
+        broker_position,
+        "lastTradedPrice", "lastPrice", "ltp", "LTP", "markToMarketPrice",
+    )
+    broker_pnl = first_safe_float(
+        broker_position,
+        "unrealizedProfit", "unrealisedProfit", "unrealizedPnl",
+        "unrealisedPnl", "unrealizedPNL", "unrealisedPNL", "mtm", "pnl",
+    )
+    net_qty = first_safe_float(broker_position, "netQty", "netQuantity", "quantity")
+
+    if ltp is not None and ltp > 0:
+        position["current_price"] = round(ltp, 2)
+    if broker_pnl is None:
+        current_price = safe_float(position.get("current_price"), position["entry_price"]) or position["entry_price"]
+        broker_pnl = (current_price - position["entry_price"]) * position["qty"]
+
+    position["unrealized"] = round(broker_pnl, 2)
+    position["pnl_source"] = "Dhan positions"
+    position["broker_position"] = broker_position
+    position["broker_position_updated_at"] = refreshed_at.isoformat()
+    if net_qty is not None:
+        position["broker_net_qty"] = int(net_qty) if float(net_qty).is_integer() else net_qty
+    return True
+
 def get_live_nifty_price():
     dhan_client = get_dhan()
     if not dhan_client:
@@ -1034,25 +1224,49 @@ def get_live_option_contract_and_price(trade_date, strike, option_type):
         logger.warning("Using latest stored %s %s premium because live Dhan LTP failed: %s", strike, option_type, e)
     return contract, premium
 
-def get_paper_option_contract_and_price(trade_date, strike, option_type):
+def get_archived_option_row(contract, trade_date=None, as_of_timestamp=None):
+    archived = load_option_archive(contract)
+    if archived.empty:
+        return None
+
+    frame = archived
+    if trade_date is not None:
+        frame = frame.loc[frame["timestamp"].dt.date == trade_date]
+    if as_of_timestamp is not None:
+        candle_ts = pd.to_datetime(as_of_timestamp, errors="coerce")
+        if pd.notna(candle_ts):
+            frame = frame.loc[frame["timestamp"] <= candle_ts]
+
+    if frame.empty:
+        return None
+    return frame.iloc[-1]
+
+def get_paper_option_contract_and_price(trade_date, strike, option_type, as_of_timestamp=None):
     contract = lookup_nifty_option_contract(trade_date, strike, option_type)
     if contract is None:
         raise RuntimeError(f"Could not map paper {option_type} contract for strike {strike}.")
 
-    archived = load_option_archive(contract)
-    if archived.empty:
-        raise RuntimeError(f"No stored option candles found for paper {option_type} {strike}.")
+    opt_row = get_archived_option_row(contract, trade_date=trade_date, as_of_timestamp=as_of_timestamp)
+    if opt_row is None:
+        raise RuntimeError(
+            f"No stored option candle found for paper {option_type} {strike} "
+            f"on {trade_date.isoformat()} up to {as_of_timestamp}."
+        )
 
-    premium = round(float(archived.iloc[-1]["close"]), 2)
+    premium = round(float(opt_row["close"]), 2)
     return contract, premium
 
-def get_position_market_price(position, mode="paper"):
-    trade_date = datetime.date.today()
+def get_position_market_price(position, mode="paper", valuation_timestamp=None):
+    candle_ts = pd.to_datetime(valuation_timestamp, errors="coerce")
+    trade_date = candle_ts.date() if pd.notna(candle_ts) else datetime.date.today()
     strike = position["strike"]
     option_type = position["option_type"]
 
     contract = None
-    if mode == "live" and position.get("security_id"):
+    should_try_live = bool(position.get("security_id")) and (
+        mode == "live" or trade_date == datetime.date.today()
+    )
+    if should_try_live:
         try:
             premium = round(get_live_dhan_ltp("NSE_FNO", position["security_id"]), 2)
             return contract, premium
@@ -1063,12 +1277,186 @@ def get_position_market_price(position, mode="paper"):
     if contract is None:
         raise RuntimeError(f"Could not map contract for open {option_type} {strike}.")
 
-    archived = load_option_archive(contract)
-    if archived.empty:
-        raise RuntimeError(f"No stored option candles found for open {option_type} {strike}.")
+    opt_row = get_archived_option_row(contract, trade_date=trade_date, as_of_timestamp=valuation_timestamp)
+    if opt_row is None:
+        raise RuntimeError(
+            f"No stored option candle found for open {option_type} {strike} "
+            f"on {trade_date.isoformat()} up to {valuation_timestamp}."
+        )
 
-    premium = round(float(archived.iloc[-1]["close"]), 2)
+    premium = round(float(opt_row["close"]), 2)
     return contract, premium
+
+def calculate_position_size(capital, premium, lot_size, brokerage=20):
+    available_capital = safe_float(capital, 0.0) or 0.0
+    option_premium = safe_float(premium)
+    per_lot_size = int(safe_float(lot_size, 0) or 0)
+    brokerage_cost = max(0.0, safe_float(brokerage, 20.0) or 20.0) * 2
+
+    if available_capital <= 0 or option_premium is None or option_premium <= 0 or per_lot_size <= 0:
+        return 0, 0, 0.0
+
+    per_lot_cost = option_premium * per_lot_size + brokerage_cost
+    if per_lot_cost <= 0:
+        return 0, 0, 0.0
+
+    affordable_lots = int(available_capital // per_lot_cost)
+    qty = affordable_lots * per_lot_size
+    return affordable_lots, qty, round(per_lot_cost, 2)
+
+def calculate_daily_loss_limit_amount(reference_capital, loss_pct):
+    capital = max(0.0, safe_float(reference_capital, 0.0) or 0.0)
+    pct = max(0.0, safe_float(loss_pct, 0.0) or 0.0)
+    return round(capital * pct / 100.0, 2)
+
+def get_dhan_response_data(response):
+    if not isinstance(response, dict):
+        return {}
+    data = response.get("data")
+    if isinstance(data, list):
+        return data[0] if data and isinstance(data[0], dict) else {}
+    return data if isinstance(data, dict) else {}
+
+def get_dhan_order_id(response):
+    data = get_dhan_response_data(response)
+    for key in ("orderId", "order_id", "id"):
+        value = data.get(key) or response.get(key)
+        if value:
+            return str(value)
+    return None
+
+def assert_dhan_success(response, action):
+    if not isinstance(response, dict):
+        raise RuntimeError(f"{action} failed: empty Dhan response")
+    if str(response.get("status", "")).lower() == "success":
+        return
+    raise RuntimeError(f"{action} failed: {parse_dhan_error(response)}")
+
+def get_live_product_type():
+    product = str(config.get("live_order_product_type", "INTRADAY")).strip().upper()
+    return product or "INTRADAY"
+
+def place_live_market_order(security_id, transaction_type, quantity, tag):
+    dhan_client = get_dhan()
+    if not dhan_client:
+        raise RuntimeError("Dhan credentials are not configured.")
+    if not security_id:
+        raise RuntimeError("Cannot place live order without security_id.")
+    qty = int(quantity or 0)
+    if qty <= 0:
+        raise RuntimeError("Cannot place live order with zero quantity.")
+
+    response = dhan_client.place_order(
+        security_id=str(security_id),
+        exchange_segment="NSE_FNO",
+        transaction_type=str(transaction_type).upper(),
+        quantity=qty,
+        order_type="MARKET",
+        product_type=get_live_product_type(),
+        price=0,
+        trigger_price=0,
+        validity="DAY",
+        tag=tag,
+    )
+    assert_dhan_success(response, f"Dhan {transaction_type} order")
+    return response, get_dhan_order_id(response)
+
+def calculate_super_order_prices(entry_price):
+    entry = round(float(entry_price), 2)
+    sl_pct = safe_float(config.get("sl_pct", 10), 10.0) or 10.0
+    tp_pct = safe_float(config.get("tp_pct", 50), 50.0) or 50.0
+    trailing_pct = safe_float(config.get("trailing_sl_pct", 0), 0.0) or 0.0
+
+    target_price = round(entry * (1 + tp_pct / 100), 2)
+    stop_loss_price = round(entry * (1 - sl_pct / 100), 2)
+    trailing_jump = round(entry * trailing_pct / 100, 2) if trailing_pct > 0 else 0.0
+    return target_price, stop_loss_price, trailing_jump
+
+def place_live_super_order(security_id, quantity, entry_price, tag):
+    dhan_client = get_dhan()
+    if not dhan_client:
+        raise RuntimeError("Dhan credentials are not configured.")
+    if not security_id:
+        raise RuntimeError("Cannot place live super order without security_id.")
+    qty = int(quantity or 0)
+    if qty <= 0:
+        raise RuntimeError("Cannot place live super order with zero quantity.")
+
+    target_price, stop_loss_price, trailing_jump = calculate_super_order_prices(entry_price)
+    response = dhan_client.place_super_order(
+        security_id=str(security_id),
+        exchange_segment="NSE_FNO",
+        transaction_type="BUY",
+        quantity=qty,
+        order_type="MARKET",
+        product_type="INTRADAY",
+        price=round(float(entry_price), 2),
+        targetPrice=target_price,
+        stopLossPrice=stop_loss_price,
+        trailingJump=trailing_jump,
+        tag=tag,
+    )
+    assert_dhan_success(response, "Dhan super order")
+    return response, get_dhan_order_id(response), {
+        "target_price": target_price,
+        "stop_loss_price": stop_loss_price,
+        "trailing_jump": trailing_jump,
+    }
+
+def get_live_super_order_snapshot(order_id):
+    if not order_id:
+        return {}
+    response = get_dhan().get_super_order_list()
+    assert_dhan_success(response, "Dhan super order list")
+    data = response.get("data") if isinstance(response, dict) else None
+    orders = data if isinstance(data, list) else response if isinstance(response, list) else []
+    for order in orders:
+        if isinstance(order, dict) and str(order.get("orderId")) == str(order_id):
+            return order
+    return {}
+
+def get_triggered_super_order_leg(order):
+    for leg in order.get("legDetails", []) if isinstance(order, dict) else []:
+        status = str(leg.get("orderStatus", "")).upper()
+        triggered_qty = int(safe_float(leg.get("triggeredQuantity"), 0) or 0)
+        if status in ("TRIGGERED", "TRADED", "CLOSED") or triggered_qty > 0:
+            return leg
+    return None
+
+def cancel_live_super_exit_legs(order_id):
+    if not order_id:
+        return []
+    responses = []
+    dhan_client = get_dhan()
+    for leg_name in ("TARGET_LEG", "STOP_LOSS_LEG"):
+        try:
+            responses.append(dhan_client.cancel_super_order(order_id, leg_name))
+        except Exception as e:
+            logger.warning("Could not cancel %s for super order %s: %s", leg_name, order_id, e)
+    return responses
+
+def get_live_order_snapshot(order_id):
+    if not order_id:
+        return {}
+    response = get_dhan().get_order_by_id(order_id)
+    assert_dhan_success(response, "Dhan order status")
+    return get_dhan_response_data(response)
+
+def get_live_order_fill_price(order_id, fallback_price):
+    try:
+        order = get_live_order_snapshot(order_id)
+    except Exception as e:
+        logger.warning("Could not confirm live order fill for %s: %s", order_id, e)
+        return fallback_price, "UNKNOWN", {}
+    status = str(order.get("orderStatus") or order.get("status") or "").upper()
+    if status in ("REJECTED", "CANCELLED", "CANCELED"):
+        reason = order.get("omsErrorDescription") or order.get("remarks") or status
+        raise RuntimeError(f"Live order {order_id} was {status}: {reason}")
+    for key in ("averageTradedPrice", "avgTradedPrice", "tradedPrice", "price"):
+        traded = safe_float(order.get(key))
+        if traded and traded > 0:
+            return round(traded, 2), status, order
+    return fallback_price, status, order
 
 def reset_bot_state(clear_trades=False):
     global trade_log
@@ -1093,7 +1481,12 @@ def reset_bot_state(clear_trades=False):
 def refresh_live_open_position_prices(force=False):
     if not bot_state.get("running"):
         return
-    if bot_state.get("mode") != "live":
+    pos = bot_state.get("open_position") or {}
+    can_refresh_live = (
+        bot_state.get("mode") == "live" or
+        bool(pos.get("security_id"))
+    )
+    if not can_refresh_live:
         return
 
     now = datetime.datetime.now()
@@ -1118,13 +1511,19 @@ def refresh_live_open_position_prices(force=False):
     pos = bot_state.get("open_position")
     if pos:
         try:
-            contract, curr_premium = get_position_market_price(pos, mode="live")
-            if contract is not None:
-                pos["security_id"] = str(contract["SEM_SMST_SECURITY_ID"])
-                pos["expiry"] = pd.to_datetime(contract["SEM_EXPIRY_DATE"]).date().isoformat()
-            unrealized = round((curr_premium - pos["entry_price"]) * pos["qty"], 2)
-            pos["current_price"] = curr_premium
-            pos["unrealized"] = unrealized
+            broker_position = find_dhan_position_for_open_position(pos)
+            if broker_position:
+                apply_broker_position_snapshot(pos, broker_position, now)
+            else:
+                contract, curr_premium = get_position_market_price(pos, mode=bot_state.get("mode", "paper"))
+                if contract is not None:
+                    pos["security_id"] = str(contract["SEM_SMST_SECURITY_ID"])
+                    pos["expiry"] = pd.to_datetime(contract["SEM_EXPIRY_DATE"]).date().isoformat()
+                unrealized = round((curr_premium - pos["entry_price"]) * pos["qty"], 2)
+                pos["current_price"] = curr_premium
+                pos["unrealized"] = unrealized
+                pos["pnl_source"] = "Live LTP"
+                pos["broker_position_updated_at"] = now.isoformat()
             changed = True
         except Exception as e:
             logger.warning("Live 10-second option refresh unavailable, keeping latest paper price: %s", e)
@@ -1138,6 +1537,7 @@ def bot_tick():
     if not bot_state["running"]:
         return
     mode = bot_state.get("mode", "paper")
+    market_timestamp = None
 
     if mode == "live":
         try:
@@ -1147,6 +1547,8 @@ def bot_tick():
             real_prices.append(price)
             price_history.clear()
             price_history.extend(real_prices)
+            if stored_spot is not None and not stored_spot.empty:
+                market_timestamp = stored_spot.iloc[-1]["timestamp"]
         except Exception as e:
             logger.warning("Live Dhan NIFTY price unavailable, using stored/simulated price: %s", e)
             stored_spot = get_stored_spot_history()
@@ -1155,6 +1557,7 @@ def bot_tick():
                 price_history.clear()
                 price_history.extend(real_prices)
                 price = round(float(real_prices[-1]), 2)
+                market_timestamp = stored_spot.iloc[-1]["timestamp"]
             else:
                 price = simulate_price_tick()
     else:
@@ -1164,6 +1567,7 @@ def bot_tick():
             price_history.clear()
             price_history.extend(real_prices)
             price = round(float(real_prices[-1]), 2)
+            market_timestamp = stored_spot.iloc[-1]["timestamp"]
         else:
             price = simulate_price_tick()
 
@@ -1181,14 +1585,26 @@ def bot_tick():
     # ── Manage open position ──
     if pos:
         try:
-            contract, curr_premium = get_position_market_price(pos, mode=mode)
-            if mode == "live" and contract is not None:
-                pos["security_id"] = str(contract["SEM_SMST_SECURITY_ID"])
-                pos["expiry"] = pd.to_datetime(contract["SEM_EXPIRY_DATE"]).date().isoformat()
+            broker_position = find_dhan_position_for_open_position(pos)
+            if broker_position:
+                apply_broker_position_snapshot(pos, broker_position, datetime.datetime.now())
+                curr_premium = round(safe_float(pos.get("current_price"), pos["entry_price"]) or pos["entry_price"], 2)
+            else:
+                contract, curr_premium = get_position_market_price(
+                    pos,
+                    mode=mode,
+                    valuation_timestamp=market_timestamp,
+                )
+                if contract is not None:
+                    pos["security_id"] = str(contract["SEM_SMST_SECURITY_ID"])
+                    pos["expiry"] = pd.to_datetime(contract["SEM_EXPIRY_DATE"]).date().isoformat()
+                pos["pnl_source"] = "Live LTP" if pos.get("security_id") else "Stored option candle"
         except Exception as e:
             logger.warning("%s option premium unavailable, keeping previous price: %s", mode.capitalize(), e)
             curr_premium = round(pos.get("current_price", pos["entry_price"]), 2)
         unrealized = round((curr_premium - pos["entry_price"]) * pos["qty"], 2)
+        if pos.get("pnl_source") == "Dhan positions":
+            unrealized = round(safe_float(pos.get("unrealized"), unrealized) or unrealized, 2)
         pct_chg = (curr_premium - pos["entry_price"]) / pos["entry_price"] * 100
 
         sl_pct  = config.get("sl_pct", 10)
@@ -1202,20 +1618,67 @@ def bot_tick():
         bot_state["open_position"]["peak_price"] = round(peak_price, 2)
 
         exit_reason = None
-        if pct_chg <= -sl_pct:
+        super_order_snapshot = {}
+        super_exit_leg = None
+        if mode == "live" and pos.get("super_order_id"):
+            try:
+                super_order_snapshot = get_live_super_order_snapshot(pos.get("super_order_id"))
+                super_exit_leg = get_triggered_super_order_leg(super_order_snapshot)
+                super_status = str(super_order_snapshot.get("orderStatus", "")).upper()
+                bot_state["open_position"]["super_order_status"] = super_status
+                bot_state["open_position"]["super_order_snapshot"] = super_order_snapshot
+                if super_exit_leg:
+                    leg_name = str(super_exit_leg.get("legName", "SUPER_ORDER")).upper()
+                    leg_price = safe_float(super_exit_leg.get("price"))
+                    if leg_price and leg_price > 0:
+                        curr_premium = round(leg_price, 2)
+                    exit_reason = "Super order target hit" if leg_name == "TARGET_LEG" else "Super order stop loss hit"
+                elif super_status in ("CLOSED",):
+                    exit_reason = "Super order closed"
+            except Exception as e:
+                logger.warning("Could not refresh live super order %s: %s", pos.get("super_order_id"), e)
+
+        broker_managed_live_exit = mode == "live" and pos.get("super_order_id")
+        if not exit_reason and not broker_managed_live_exit and pct_chg <= -sl_pct:
             exit_reason = f"Stop loss hit ({sl_pct}%)"
-        elif pct_chg >= tp_pct:
+        elif not exit_reason and not broker_managed_live_exit and pct_chg >= tp_pct:
             exit_reason = f"Target hit ({tp_pct}%)"
-        elif peak_price > pos["entry_price"]:
+        elif not exit_reason and not broker_managed_live_exit and peak_price > pos["entry_price"]:
             trailing_stop_price = peak_price * (1 - tsl_pct / 100)
+            bot_state["open_position"]["trailing_stop_price"] = round(trailing_stop_price, 2)
             if curr_premium <= trailing_stop_price:
                 exit_reason = f"Trailing stop hit ({tsl_pct}%)"
-        elif blocked and "force" in str(blocked).lower():
+        elif not exit_reason and blocked and "force" in str(blocked).lower():
             exit_reason = "Force exit — time"
-        elif blocked and "Expiry" in str(blocked):
+        elif not exit_reason and blocked and "Expiry" in str(blocked):
             exit_reason = "Expiry day 3 PM force exit"
 
         if exit_reason:
+            exit_order_response = None
+            exit_order_id = None
+            super_order_completed = (
+                mode == "live" and
+                pos.get("super_order_id") and
+                str(exit_reason).startswith("Super order")
+            )
+            if mode == "live" and not super_order_completed:
+                try:
+                    tag = f"niftybot-exit-{int(time.time())}"
+                    exit_order_response, exit_order_id = place_live_market_order(
+                        pos.get("security_id"),
+                        "SELL",
+                        pos["qty"],
+                        tag,
+                    )
+                    fill_price, order_status, order_snapshot = get_live_order_fill_price(exit_order_id, curr_premium)
+                    curr_premium = fill_price
+                    cancel_live_super_exit_legs(pos.get("super_order_id"))
+                    logger.info("[LIVE] SELL %s %s qty=%s order_id=%s status=%s",
+                                pos["option_type"], pos["strike"], pos["qty"], exit_order_id, order_status)
+                except Exception as e:
+                    bot_state["blocked_reason"] = f"Live exit order failed: {e}"
+                    logger.error(bot_state["blocked_reason"])
+                    return
             pnl = round((curr_premium - pos["entry_price"]) * pos["qty"] - 40, 2)
             bot_state["today_pnl"]   = round(bot_state["today_pnl"]  + pnl, 2)
             bot_state["total_pnl"]   = round(bot_state["total_pnl"]  + pnl, 2)
@@ -1225,7 +1688,14 @@ def bot_tick():
             if pnl > 0:
                 bot_state["wins"] += 1
             add_trade("EXIT", pos["option_type"], pos["strike"],
-                      pos["entry_price"], curr_premium, pos["qty"], pnl, exit_reason)
+                      pos["entry_price"], curr_premium, pos["qty"], pnl, exit_reason, {
+                          "security_id": pos.get("security_id"),
+                          "entry_order_id": pos.get("entry_order_id"),
+                          "super_order_id": pos.get("super_order_id"),
+                          "super_order_snapshot": super_order_snapshot,
+                          "exit_order_id": exit_order_id,
+                          "exit_order_response": exit_order_response,
+                      })
             bot_state["open_position"] = None
             logger.info(f"[BOT] EXIT {pos['option_type']} {pos['strike']} pnl=₹{pnl} reason={exit_reason}")
         else:
@@ -1234,9 +1704,11 @@ def bot_tick():
 
     # ── Check for new entry ──
     elif not blocked and signals["combined"] in ("bullish", "bearish"):
-        mdl = config.get("max_daily_loss", 5000)
-        if bot_state["today_pnl"] <= -mdl:
-            bot_state["blocked_reason"] = f"Max daily loss ₹{mdl:,} reached"
+        mdl_pct = config.get("max_daily_loss_pct", 10)
+        start_of_day_capital = round(bot_state.get("portfolio", config.get("initial_capital", 10000)) - bot_state.get("today_pnl", 0.0), 2)
+        mdl_amount = calculate_daily_loss_limit_amount(start_of_day_capital, mdl_pct)
+        if bot_state["today_pnl"] <= -mdl_amount:
+            bot_state["blocked_reason"] = f"Max daily loss {mdl_pct}% (INR {mdl_amount:,.2f}) reached"
             return
 
         opt_cfg = config.get("option_type", "AUTO")
@@ -1247,20 +1719,88 @@ def bot_tick():
         else:
             option_type = "CE" if signals["combined"] == "bullish" else "PE"
 
-        strike = get_atm_strike(price)
+        atm_strike = get_atm_strike(price)
         try:
+            strike_type = config.get("strike_type", "ATM")
             if mode == "live":
+                strike = get_selected_strike(atm_strike, option_type, strike_type)
                 contract, premium = get_live_option_contract_and_price(datetime.date.today(), strike, option_type)
                 security_id = str(contract["SEM_SMST_SECURITY_ID"])
             else:
-                contract, premium = get_paper_option_contract_and_price(datetime.date.today(), strike, option_type)
-                security_id = None
+                trade_date = parse_iso_date(market_timestamp, fallback=datetime.date.today())
+                strike = get_selected_strike(atm_strike, option_type, strike_type)
+                if trade_date == datetime.date.today() and get_dhan():
+                    contract, premium = get_live_option_contract_and_price(
+                        trade_date,
+                        strike,
+                        option_type,
+                    )
+                    security_id = str(contract["SEM_SMST_SECURITY_ID"])
+                else:
+                    contract, premium = get_paper_option_contract_and_price(
+                        trade_date,
+                        strike,
+                        option_type,
+                        as_of_timestamp=market_timestamp,
+                    )
+                    security_id = str(contract["SEM_SMST_SECURITY_ID"])
+                if trade_date == datetime.date.today() and security_id:
+                    try:
+                        premium = round(get_live_dhan_ltp("NSE_FNO", security_id), 2)
+                    except Exception as e:
+                        logger.warning(
+                            "Paper entry using stored %s %s premium because live Dhan LTP failed: %s",
+                            strike,
+                            option_type,
+                            e,
+                        )
             expiry = pd.to_datetime(contract["SEM_EXPIRY_DATE"]).date().isoformat()
         except Exception as e:
             bot_state["blocked_reason"] = f"{mode.capitalize()} option premium unavailable: {e}"
             logger.warning(bot_state["blocked_reason"])
             return
-        qty = config.get("lots", 1) * config.get("lot_size", 75)
+        lot_size = int(config.get("lot_size", 75) or 75)
+        available_capital = bot_state.get("portfolio", config.get("initial_capital", 10000))
+        affordable_lots, qty, per_lot_cost = calculate_position_size(
+            available_capital,
+            premium,
+            lot_size,
+        )
+        requested_lots = max(1, int(config.get("lots", 1) or 1))
+        if affordable_lots > requested_lots:
+            affordable_lots = requested_lots
+            qty = affordable_lots * lot_size
+        if affordable_lots <= 0 or qty <= 0:
+            bot_state["blocked_reason"] = (
+                f"Insufficient capital for 1 lot at premium ₹{premium} "
+                f"(need about ₹{per_lot_cost:,.2f})"
+            )
+            return
+
+        entry_order_response = None
+        entry_order_id = None
+        entry_order_status = None
+        super_order_prices = {}
+        if mode == "live":
+            try:
+                tag = f"niftybot-entry-{int(time.time())}"
+                entry_order_response, entry_order_id, super_order_prices = place_live_super_order(
+                    security_id,
+                    qty,
+                    premium,
+                    tag,
+                )
+                entry_order_status = get_dhan_response_data(entry_order_response).get("orderStatus")
+                logger.info("[LIVE] SUPER BUY %s %s qty=%s order_id=%s target=%s stop=%s trail=%s status=%s",
+                            option_type, strike, qty, entry_order_id,
+                            super_order_prices.get("target_price"),
+                            super_order_prices.get("stop_loss_price"),
+                            super_order_prices.get("trailing_jump"),
+                            entry_order_status)
+            except Exception as e:
+                bot_state["blocked_reason"] = f"Live super order failed: {e}"
+                logger.error(bot_state["blocked_reason"])
+                return
 
         bot_state["open_position"] = {
             "option_type": option_type,
@@ -1271,11 +1811,23 @@ def bot_tick():
             "current_price": premium,
             "peak_price": premium,
             "qty": qty,
+            "lots": affordable_lots,
             "unrealized": 0.0,
-            "entry_time": datetime.datetime.now().isoformat()
+            "entry_time": datetime.datetime.now().isoformat(),
+            "entry_order_id": entry_order_id,
+            "entry_order_status": entry_order_status,
+            "entry_order_response": entry_order_response,
+            "super_order_id": entry_order_id,
+            "super_order_prices": super_order_prices,
         }
         add_trade("ENTRY", option_type, strike, premium, None, qty, 0,
-                  f"Signal: {signals['combined']}")
+                  f"Signal: {signals['combined']}", {
+                      "security_id": security_id,
+                      "entry_order_id": entry_order_id,
+                      "super_order_id": entry_order_id,
+                      "super_order_prices": super_order_prices,
+                      "entry_order_response": entry_order_response,
+                  })
         logger.info(f"[BOT] ENTRY {option_type} {strike} @ ₹{premium}")
 
     bot_state["status"] = "running"
@@ -1287,7 +1839,10 @@ def bot_loop():
             bot_tick()
         except Exception as e:
             logger.error(f"Bot tick error: {e}")
-        time.sleep(max(60, interval * 60))
+        if bot_state.get("mode") == "live":
+            time.sleep(LIVE_PRICE_REFRESH_SECONDS)
+        else:
+            time.sleep(max(60, interval * 60))
 
 def load_spot_archive(start_date, end_date):
     if not os.path.exists(DHAN_SPOT_5M_FILE):
@@ -1328,6 +1883,28 @@ def build_enriched_atm_rows(frame):
     contract_cache = {}
     enriched_rows = []
 
+    def add_option_snapshot(enriched, trade_date, timestamp, strike, option_type, prefix):
+        cache_key = (trade_date.isoformat(), strike, option_type)
+        if cache_key not in contract_cache:
+            contract_cache[cache_key] = lookup_nifty_option_contract(trade_date, strike, option_type)
+        contract = contract_cache[cache_key]
+        if contract is None:
+            return
+
+        enriched[f"{prefix}_symbol"] = contract.get("SEM_TRADING_SYMBOL")
+        enriched[f"{prefix}_security_id"] = str(contract.get("SEM_SMST_SECURITY_ID"))
+        enriched[f"{prefix}_strike"] = strike
+        enriched[f"{prefix}_expiry"] = pd.to_datetime(contract["SEM_EXPIRY_DATE"]).date().isoformat()
+
+        option_row = get_option_row(option_cache, contract, timestamp)
+        if option_row is None:
+            return
+
+        for col in ["open", "high", "low", "close", "volume"]:
+            value = safe_float(option_row.get(col))
+            if value is not None:
+                enriched[f"{prefix}_{col}"] = value
+
     for _, row in frame.iterrows():
         timestamp = row["timestamp"]
         trade_date = timestamp.date()
@@ -1344,25 +1921,12 @@ def build_enriched_atm_rows(frame):
         enriched["atm_strike"] = strike
 
         for option_type, prefix in (("CE", "ce"), ("PE", "pe")):
-            cache_key = (trade_date.isoformat(), strike, option_type)
-            if cache_key not in contract_cache:
-                contract_cache[cache_key] = lookup_nifty_option_contract(trade_date, strike, option_type)
-            contract = contract_cache[cache_key]
-            if contract is None:
-                continue
+            add_option_snapshot(enriched, trade_date, timestamp, strike, option_type, prefix)
 
-            enriched[f"{prefix}_symbol"] = contract.get("SEM_TRADING_SYMBOL")
-            enriched[f"{prefix}_security_id"] = str(contract.get("SEM_SMST_SECURITY_ID"))
-            enriched[f"{prefix}_expiry"] = pd.to_datetime(contract["SEM_EXPIRY_DATE"]).date().isoformat()
-
-            option_row = get_option_row(option_cache, contract, timestamp)
-            if option_row is None:
-                continue
-
-            for col in ["open", "high", "low", "close", "volume"]:
-                value = safe_float(option_row.get(col))
-                if value is not None:
-                    enriched[f"{prefix}_{col}"] = value
+        add_option_snapshot(enriched, trade_date, timestamp, strike - 50, "CE", "itm_ce")
+        add_option_snapshot(enriched, trade_date, timestamp, strike + 50, "PE", "itm_pe")
+        add_option_snapshot(enriched, trade_date, timestamp, strike + 50, "CE", "otm_ce")
+        add_option_snapshot(enriched, trade_date, timestamp, strike - 50, "PE", "otm_pe")
 
         enriched_rows.append(enriched)
 
@@ -1372,6 +1936,7 @@ def run_option_archive_backtest(params):
     bt_cfg = dict(config)
     for key in (
         "lot_size",
+        "strike_type",
         "force_exit",
         "rsi_period",
         "rsi_overbought",
@@ -1394,7 +1959,7 @@ def run_option_archive_backtest(params):
     sl_pct = params.get("sl_pct", 20) / 100
     tp_pct = params.get("tp_pct", 40) / 100
     trailing_sl_pct = params.get("trailing_sl_pct", bt_cfg.get("trailing_sl_pct", 5)) / 100
-    max_daily_loss = params.get("max_daily_loss", bt_cfg.get("max_daily_loss", 1000))
+    max_daily_loss_pct = params.get("max_daily_loss_pct", bt_cfg.get("max_daily_loss_pct", 10))
     lot_size = bt_cfg.get("lot_size", 75)
     force_exit = bt_cfg.get("force_exit", "15:15")
     force_h, force_m = map(int, force_exit.split(":"))
@@ -1414,6 +1979,7 @@ def run_option_archive_backtest(params):
     wins = 0
     position = None
     daily_pnl = {}
+    daily_start_capital = {}
     warmup = max(bt_cfg.get("ma_slow", 21), bt_cfg.get("breakout_bars", 20), bt_cfg.get("rsi_period", 14)) + 1
 
     for idx in range(len(spot_df) - 1):
@@ -1485,10 +2051,13 @@ def run_option_archive_backtest(params):
             continue
 
         trade_date = next_ts.date()
-        if daily_pnl.get(trade_date, 0.0) <= -max_daily_loss:
+        day_capital = daily_start_capital.setdefault(trade_date, round(equity, 2))
+        max_daily_loss_amount = calculate_daily_loss_limit_amount(day_capital, max_daily_loss_pct)
+        if daily_pnl.get(trade_date, 0.0) <= -max_daily_loss_amount:
             continue
-        strike = get_atm_strike(float(next_bar["open"]))
+        atm_strike = get_atm_strike(float(next_bar["open"]))
         option_type = "CE" if combined == "bullish" else "PE"
+        strike = get_selected_strike(atm_strike, option_type, bt_cfg.get("strike_type", "ATM"))
         contract = lookup_nifty_option_contract(trade_date, strike, option_type)
         if contract is None:
             continue
@@ -1501,12 +2070,15 @@ def run_option_archive_backtest(params):
         if entry_price is None or entry_price <= 0:
             continue
 
-        per_lot_cost = entry_price * lot_size + brokerage * 2
-        affordable_lots = int(equity // per_lot_cost) if per_lot_cost > 0 else 0
+        affordable_lots, qty, per_lot_cost = calculate_position_size(
+            equity,
+            entry_price,
+            lot_size,
+            brokerage=brokerage,
+        )
         if affordable_lots <= 0:
             continue
 
-        qty = affordable_lots * lot_size
         position = {
             "contract": contract,
             "option_type": option_type,
@@ -1568,7 +2140,8 @@ def run_option_archive_backtest(params):
             "sl_pct": params.get("sl_pct", bt_cfg.get("sl_pct")),
             "tp_pct": params.get("tp_pct", bt_cfg.get("tp_pct")),
             "trailing_sl_pct": params.get("trailing_sl_pct", bt_cfg.get("trailing_sl_pct")),
-            "max_daily_loss": params.get("max_daily_loss", bt_cfg.get("max_daily_loss")),
+            "max_daily_loss_pct": params.get("max_daily_loss_pct", bt_cfg.get("max_daily_loss_pct")),
+            "strike_type": bt_cfg.get("strike_type"),
             "rsi_period": bt_cfg.get("rsi_period"),
             "rsi_overbought": bt_cfg.get("rsi_overbought"),
             "rsi_oversold": bt_cfg.get("rsi_oversold"),
@@ -1675,31 +2248,52 @@ def api_test_connection():
 
 @app.route("/api/bot/start", methods=["POST"])
 def api_bot_start():
-    if bot_state["running"]:
-        return jsonify({"ok": False, "msg": "Bot already running"})
     data = request.get_json() or {}
-    bot_state["mode"]    = data.get("mode", "paper")
-    bot_state["running"] = True
-    bot_state["status"]  = "starting"
-    t = threading.Thread(target=bot_loop, daemon=True)
-    t.start()
-    logger.info(f"Bot started in {bot_state['mode']} mode")
+    mode = data.get("mode", "paper")
+    if not start_bot(mode=mode):
+        return jsonify({"ok": False, "msg": "Bot already running"})
     return jsonify({"ok": True})
 
 @app.route("/api/bot/stop", methods=["POST"])
 def api_bot_stop():
-    bot_state["running"] = False
-    bot_state["status"]  = "idle"
     # Force-close any open position
     if bot_state["open_position"]:
         pos = bot_state["open_position"]
-        pnl = pos.get("unrealized", 0)
+        exit_price = pos.get("current_price", pos["entry_price"])
+        exit_order_response = None
+        exit_order_id = None
+        if bot_state.get("mode") == "live":
+            try:
+                tag = f"niftybot-stop-{int(time.time())}"
+                exit_order_response, exit_order_id = place_live_market_order(
+                    pos.get("security_id"),
+                    "SELL",
+                    pos["qty"],
+                    tag,
+                )
+                exit_price, order_status, order_snapshot = get_live_order_fill_price(exit_order_id, exit_price)
+                logger.info("[LIVE] SELL on stop %s %s qty=%s order_id=%s status=%s",
+                            pos["option_type"], pos["strike"], pos["qty"], exit_order_id, order_status)
+            except Exception as e:
+                bot_state["blocked_reason"] = f"Live stop/exit order failed: {e}"
+                logger.error(bot_state["blocked_reason"])
+                bot_state["running"] = True
+                bot_state["status"] = "running"
+                return jsonify({"ok": False, "msg": bot_state["blocked_reason"]})
+        pnl = round((exit_price - pos["entry_price"]) * pos["qty"], 2)
         bot_state["today_pnl"]   = round(bot_state["today_pnl"] + pnl, 2)
         bot_state["total_pnl"]   = round(bot_state["total_pnl"] + pnl, 2)
         add_trade("EXIT", pos["option_type"], pos["strike"],
-                  pos["entry_price"], pos.get("current_price", pos["entry_price"]),
-                  pos["qty"], pnl, "Bot stopped by user")
+                  pos["entry_price"], exit_price,
+                  pos["qty"], pnl, "Bot stopped by user", {
+                      "security_id": pos.get("security_id"),
+                      "entry_order_id": pos.get("entry_order_id"),
+                      "exit_order_id": exit_order_id,
+                      "exit_order_response": exit_order_response,
+                  })
         bot_state["open_position"] = None
+    bot_state["running"] = False
+    bot_state["status"]  = "idle"
     logger.info("Bot stopped")
     return jsonify({"ok": True})
 
@@ -1716,7 +2310,7 @@ def api_backtest():
         "sl_pct",
         "tp_pct",
         "trailing_sl_pct",
-        "max_daily_loss",
+        "max_daily_loss_pct",
         "lots",
         "rsi_period",
         "rsi_overbought",
@@ -1748,12 +2342,15 @@ if __name__ == "__main__":
     load_config()
     load_trades()
     restore_bot_metrics_from_trades()
+    restore_open_position_from_trades()
     prefetch_nifty_history()
     prefetch_intraday_spot_history()
     start_dhan_token_renewer()
     start_dhan_data_collector()
+    auto_start_bot_at_configured_time()
     print("\n" + "="*55)
     print("  Nifty Options Algo Bot — Server starting")
     print("  Dashboard: http://localhost:5000")
     print("="*55 + "\n")
     app.run(debug=True, host="0.0.0.0", port=5000, use_reloader=False)
+
