@@ -96,11 +96,11 @@ DEFAULT_CONFIG = {
     "expiry": "weekly",
     "strike_type": "ATM",
     "lots": 1,
-    "lot_size": 75,
+    "lot_size": 65,
     "option_type": "AUTO",
-    "sl_pct": 10,
-    "tp_pct": 50,
-    "trailing_sl_pct": 0,
+    "sl_pct": 12,
+    "tp_pct": 24,
+    "trailing_sl_pct": 2,
     "max_daily_loss_pct": 10,
     "rsi_period": 14,
     "rsi_overbought": 65,
@@ -109,7 +109,7 @@ DEFAULT_CONFIG = {
     "ma_slow": 20,
     "breakout_bars": 30,
     "signal_logic": "AND",
-    "entry_start": "09:20",
+    "entry_start": "09:35",
     "entry_end": "14:30",
     "force_exit": "15:15",
     "candle_interval": 5,
@@ -140,6 +140,8 @@ def load_config():
         save_config()
     for key, value in DEFAULT_CONFIG.items():
         config.setdefault(key, value)
+    if str(config.get("underlying", "")).upper().startswith("NIFTY"):
+        config["lot_size"] = 65
     if "max_daily_loss_pct" not in config:
         legacy_abs = safe_float(config.get("max_daily_loss"))
         config["max_daily_loss_pct"] = 10 if legacy_abs is None else 10
@@ -224,7 +226,7 @@ def restore_open_position_from_trades():
     entry_price = round(safe_float(open_trade.get("entry_price"), 0.0) or 0.0, 2)
     current_price = round(safe_float(open_trade.get("current_price"), entry_price) or entry_price, 2)
     qty = int(safe_float(open_trade.get("qty"), 0) or 0)
-    lot_size = int(safe_float(config.get("lot_size"), 75) or 75)
+    lot_size = int(safe_float(config.get("lot_size"), 65) or 65)
 
     bot_state["mode"] = str(open_trade.get("mode") or bot_state.get("mode") or "paper")
     bot_state["open_position"] = {
@@ -262,6 +264,17 @@ def get_token_exp(token):
         return data.get('exp')
     except Exception as e:
         logger.error(f"Error decoding token: {e}")
+        return None
+
+def get_token_iat(token):
+    try:
+        payload = token.split('.')[1]
+        payload += '=' * (-len(payload) % 4)
+        decoded = base64.urlsafe_b64decode(payload)
+        data = json.loads(decoded)
+        return data.get('iat')
+    except Exception as e:
+        logger.error(f"Error decoding token issued time: {e}")
         return None
 
 def token_needs_renewal(access_token, buffer_seconds=TOKEN_RENEWAL_BUFFER_SECONDS):
@@ -368,6 +381,7 @@ def get_dhan_status():
     reload_config_if_changed()
     access_token = str(config.get("dhan_access_token", "")).strip()
     exp = get_token_exp(access_token) if access_token else None
+    iat = get_token_iat(access_token) if access_token else None
     now = time.time()
     seconds_until_expiry = int(exp - now) if exp else None
     refresh_interval = max(0, int(config.get("dhan_token_refresh_interval_seconds", 43200) or 0))
@@ -380,6 +394,7 @@ def get_dhan_status():
     return {
         "has_token": bool(access_token),
         "client_id": str(config.get("dhan_client_id", "")).strip(),
+        "generated_at": datetime.datetime.fromtimestamp(iat).isoformat() if iat else None,
         "expires_at": datetime.datetime.fromtimestamp(exp).isoformat() if exp else None,
         "seconds_until_expiry": seconds_until_expiry,
         "renewal_buffer_seconds": TOKEN_RENEWAL_BUFFER_SECONDS,
@@ -892,12 +907,15 @@ def update_yahoo_spot_data():
         "contracts": [],
     })
 
-def seconds_until_next_five_minute_bar():
+def seconds_until_next_interval_bar(interval_minutes=5):
     now = datetime.datetime.now()
-    next_minute = ((now.minute // 5) + 1) * 5
+    interval = max(1, int(interval_minutes or 5))
+    next_minute = ((now.minute // interval) + 1) * interval
     next_run = now.replace(second=5, microsecond=0)
     if next_minute >= 60:
-        next_run = (next_run + datetime.timedelta(hours=1)).replace(minute=0)
+        next_hour = now.replace(minute=0, second=5, microsecond=0) + datetime.timedelta(hours=1)
+        extra_minutes = next_minute - 60
+        next_run = next_hour + datetime.timedelta(minutes=extra_minutes)
     else:
         next_run = next_run.replace(minute=next_minute)
     return max(15, int((next_run - now).total_seconds()))
@@ -916,7 +934,7 @@ def dhan_data_collector_loop():
             except Exception as yahoo_error:
                 collector_state["last_error"] = f"Dhan: {e} | Yahoo: {yahoo_error}"
                 logger.warning("Yahoo fallback collector skipped: %s", yahoo_error)
-        time.sleep(seconds_until_next_five_minute_bar())
+        time.sleep(seconds_until_next_interval_bar(5))
 
 def start_dhan_data_collector():
     if collector_state["running"]:
@@ -958,7 +976,7 @@ def get_blocked_reason():
     if t >= end_t:
         return f"Past entry window ({entry_end})"
 
-    entry_start = config.get("entry_start", "09:20")
+    entry_start = config.get("entry_start", "09:35")
     sh, sm = map(int, entry_start.split(":"))
     start_t = datetime.time(sh, sm)
     if t < start_t:
@@ -966,6 +984,15 @@ def get_blocked_reason():
 
     if t < datetime.time(9, 15):
         return "Market not open yet (9:15 AM)"
+
+    mdl_pct = config.get("max_daily_loss_pct", 10)
+    start_of_day_capital = round(
+        bot_state.get("portfolio", config.get("initial_capital", 10000)) - bot_state.get("today_pnl", 0.0),
+        2,
+    )
+    mdl_amount = calculate_daily_loss_limit_amount(start_of_day_capital, mdl_pct)
+    if bot_state.get("today_pnl", 0.0) <= -mdl_amount:
+        return f"Daily loss limit reached. Trading stopped for today. Max daily loss {mdl_pct}% (INR {mdl_amount:,.2f}) reached"
 
     return None
 
@@ -1303,6 +1330,54 @@ def calculate_position_size(capital, premium, lot_size, brokerage=20):
     affordable_lots = int(available_capital // per_lot_cost)
     qty = affordable_lots * per_lot_size
     return affordable_lots, qty, round(per_lot_cost, 2)
+
+def find_numeric_value(data, keys):
+    wanted = {str(key).lower() for key in keys}
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if str(key).lower() in wanted:
+                number = safe_float(value)
+                if number is not None:
+                    return number
+        for value in data.values():
+            found = find_numeric_value(value, keys)
+            if found is not None:
+                return found
+    elif isinstance(data, list):
+        for item in data:
+            found = find_numeric_value(item, keys)
+            if found is not None:
+                return found
+    return None
+
+def extract_available_margin(fund_limits_response):
+    keys = (
+        "availabelBalance",
+        "availableBalance",
+        "available_balance",
+        "availableMargin",
+        "available_margin",
+        "netAvailableBalance",
+        "net_available_balance",
+    )
+    return find_numeric_value(fund_limits_response, keys)
+
+def get_position_sizing_capital(mode, fallback_capital):
+    fallback = safe_float(fallback_capital, 0.0) or 0.0
+    if mode != "live":
+        return fallback, "bot portfolio"
+    try:
+        dhan_client = get_dhan()
+        if not dhan_client:
+            return fallback, "bot portfolio"
+        limits = dhan_client.get_fund_limits()
+        margin = extract_available_margin(limits)
+        if margin and margin > 0:
+            return round(margin, 2), "Dhan available margin"
+        logger.warning("Could not read available margin from Dhan fund limits: %s", limits)
+    except Exception as e:
+        logger.warning("Dhan fund limit unavailable; using bot portfolio for sizing: %s", e)
+    return fallback, "bot portfolio"
 
 def calculate_daily_loss_limit_amount(reference_capital, loss_pct):
     capital = max(0.0, safe_float(reference_capital, 0.0) or 0.0)
@@ -1704,13 +1779,6 @@ def bot_tick():
 
     # ── Check for new entry ──
     elif not blocked and signals["combined"] in ("bullish", "bearish"):
-        mdl_pct = config.get("max_daily_loss_pct", 10)
-        start_of_day_capital = round(bot_state.get("portfolio", config.get("initial_capital", 10000)) - bot_state.get("today_pnl", 0.0), 2)
-        mdl_amount = calculate_daily_loss_limit_amount(start_of_day_capital, mdl_pct)
-        if bot_state["today_pnl"] <= -mdl_amount:
-            bot_state["blocked_reason"] = f"Max daily loss {mdl_pct}% (INR {mdl_amount:,.2f}) reached"
-            return
-
         opt_cfg = config.get("option_type", "AUTO")
         if opt_cfg == "CE":
             option_type = "CE"
@@ -1759,23 +1827,31 @@ def bot_tick():
             bot_state["blocked_reason"] = f"{mode.capitalize()} option premium unavailable: {e}"
             logger.warning(bot_state["blocked_reason"])
             return
-        lot_size = int(config.get("lot_size", 75) or 75)
-        available_capital = bot_state.get("portfolio", config.get("initial_capital", 10000))
+        lot_size = int(config.get("lot_size", 65) or 65)
+        available_capital, capital_source = get_position_sizing_capital(
+            mode,
+            bot_state.get("portfolio", config.get("initial_capital", 10000)),
+        )
         affordable_lots, qty, per_lot_cost = calculate_position_size(
             available_capital,
             premium,
             lot_size,
         )
-        requested_lots = max(1, int(config.get("lots", 1) or 1))
-        if affordable_lots > requested_lots:
-            affordable_lots = requested_lots
-            qty = affordable_lots * lot_size
         if affordable_lots <= 0 or qty <= 0:
             bot_state["blocked_reason"] = (
                 f"Insufficient capital for 1 lot at premium ₹{premium} "
                 f"(need about ₹{per_lot_cost:,.2f})"
             )
             return
+        logger.info(
+            "Sizing %s lots / %s qty from %s %.2f at premium %.2f, lot size %s.",
+            affordable_lots,
+            qty,
+            capital_source,
+            available_capital,
+            premium,
+            lot_size,
+        )
 
         entry_order_response = None
         entry_order_id = None
@@ -1812,6 +1888,9 @@ def bot_tick():
             "peak_price": premium,
             "qty": qty,
             "lots": affordable_lots,
+            "lot_size": lot_size,
+            "sizing_capital": available_capital,
+            "sizing_capital_source": capital_source,
             "unrealized": 0.0,
             "entry_time": datetime.datetime.now().isoformat(),
             "entry_order_id": entry_order_id,
@@ -1842,7 +1921,7 @@ def bot_loop():
         if bot_state.get("mode") == "live":
             time.sleep(LIVE_PRICE_REFRESH_SECONDS)
         else:
-            time.sleep(max(60, interval * 60))
+            time.sleep(seconds_until_next_interval_bar(interval))
 
 def load_spot_archive(start_date, end_date):
     if not os.path.exists(DHAN_SPOT_5M_FILE):
@@ -1960,12 +2039,17 @@ def run_option_archive_backtest(params):
     tp_pct = params.get("tp_pct", 40) / 100
     trailing_sl_pct = params.get("trailing_sl_pct", bt_cfg.get("trailing_sl_pct", 5)) / 100
     max_daily_loss_pct = params.get("max_daily_loss_pct", bt_cfg.get("max_daily_loss_pct", 10))
-    lot_size = bt_cfg.get("lot_size", 75)
+    lot_size = bt_cfg.get("lot_size", 65)
+    entry_start_h, entry_start_m = map(int, str(bt_cfg.get("entry_start", "09:35")).split(":"))
+    entry_end_h, entry_end_m = map(int, str(bt_cfg.get("entry_end", "14:30")).split(":"))
+    entry_start_time = datetime.time(entry_start_h, entry_start_m)
+    entry_end_time = datetime.time(entry_end_h, entry_end_m)
     force_exit = bt_cfg.get("force_exit", "15:15")
     force_h, force_m = map(int, force_exit.split(":"))
     force_exit_time = datetime.time(force_h, force_m)
 
-    spot_df = load_spot_archive(from_date, to_date)
+    warmup_days = max(10, int(bt_cfg.get("backtest_warmup_days", 10) or 10))
+    spot_df = load_spot_archive(from_date - datetime.timedelta(days=warmup_days), to_date)
     if spot_df.empty:
         return {
             "error": "No stored Dhan 5-minute spot data available for the selected range. Keep the collector running after enabling Dhan Data APIs."
@@ -1994,27 +2078,28 @@ def run_option_archive_backtest(params):
         if position is not None:
             opt_row = get_option_row(option_cache, position["contract"], bar_ts)
             if opt_row is not None:
-                peak_price = position.get("peak_price", position["entry_price"])
+                curr_option_price = round(safe_float(opt_row["close"], position["entry_price"]) or position["entry_price"], 2)
+                peak_price = max(position.get("peak_price", position["entry_price"]), curr_option_price)
                 stop_price = position["entry_price"] * (1 - sl_pct)
                 target_price = position["entry_price"] * (1 + tp_pct)
                 trailing_stop_price = peak_price * (1 - trailing_sl_pct) if trailing_sl_pct > 0 and peak_price > position["entry_price"] else None
                 exit_price = None
                 exit_reason = None
 
-                if safe_float(opt_row["low"]) <= stop_price:
-                    exit_price = round(stop_price, 2)
+                if curr_option_price <= stop_price:
+                    exit_price = curr_option_price
                     exit_reason = "Stop loss hit"
-                elif safe_float(opt_row["high"]) >= target_price:
-                    exit_price = round(target_price, 2)
+                elif curr_option_price >= target_price:
+                    exit_price = curr_option_price
                     exit_reason = "Target hit"
-                elif trailing_stop_price is not None and safe_float(opt_row["low"]) <= trailing_stop_price:
-                    exit_price = round(trailing_stop_price, 2)
+                elif trailing_stop_price is not None and curr_option_price <= trailing_stop_price:
+                    exit_price = curr_option_price
                     exit_reason = "Trailing stop hit"
                 elif bar_ts.time() >= force_exit_time:
-                    exit_price = round(safe_float(opt_row["close"]), 2)
+                    exit_price = curr_option_price
                     exit_reason = "Force exit"
                 elif idx == len(spot_df) - 2:
-                    exit_price = round(safe_float(opt_row["close"]), 2)
+                    exit_price = curr_option_price
                     exit_reason = "End of data"
 
                 if exit_price is not None:
@@ -2040,7 +2125,7 @@ def run_option_archive_backtest(params):
                     })
                     position = None
                 else:
-                    position["peak_price"] = max(peak_price, safe_float(opt_row["high"], peak_price) or peak_price)
+                    position["peak_price"] = peak_price
 
         if position is not None or len(close_history) < warmup:
             continue
@@ -2051,6 +2136,10 @@ def run_option_archive_backtest(params):
             continue
 
         trade_date = next_ts.date()
+        if trade_date < from_date or trade_date > to_date:
+            continue
+        if next_ts.time() < entry_start_time or next_ts.time() >= entry_end_time:
+            continue
         day_capital = daily_start_capital.setdefault(trade_date, round(equity, 2))
         max_daily_loss_amount = calculate_daily_loss_limit_amount(day_capital, max_daily_loss_pct)
         if daily_pnl.get(trade_date, 0.0) <= -max_daily_loss_amount:
@@ -2187,6 +2276,8 @@ def api_dhan_status():
 @app.route("/api/data/atm")
 def api_atm_data():
     limit = min(int(request.args.get("limit", 100)), 200)
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(max(1, int(request.args.get("page_size", 20))), 100)
     path = DATA_ATM_5M_FILE if os.path.exists(DATA_ATM_5M_FILE) else ATM_SPOT_5M_FILE
     if not os.path.exists(path):
         return jsonify({"ok": False, "rows": [], "msg": "No stored ATM 5-minute data found yet."})
@@ -2199,14 +2290,30 @@ def api_atm_data():
         df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
         df = df.dropna(subset=["timestamp"]).sort_values("timestamp")
 
+    total_rows = len(df)
+    total_pages = max(1, (total_rows + page_size - 1) // page_size)
+    page = min(page, total_pages)
+    page_end = max(total_rows - ((page - 1) * page_size), 0)
+    page_start = max(page_end - page_size, 0)
+
     rows = build_enriched_atm_rows(df.tail(limit))
+    page_rows = build_enriched_atm_rows(df.iloc[page_start:page_end])
     latest = rows[-1] if rows else None
     return jsonify({
         "ok": True,
         "rows": rows,
-        "count": len(rows),
+        "page_rows": page_rows,
+        "count": total_rows,
         "file": path,
         "latest": latest,
+        "pagination": {
+            "page": page,
+            "page_size": page_size,
+            "total_rows": total_rows,
+            "total_pages": total_pages,
+            "has_prev": page > 1,
+            "has_next": page < total_pages,
+        },
     })
 
 @app.route("/api/trades")
@@ -2241,7 +2348,13 @@ def api_test_connection():
             "dhanClientId" in limits or
             "availabelBalance" in limits
         ):
-            return jsonify({"ok": True, "msg": "Connected to Dhan", "data": limits.get("data", limits)})
+            return jsonify({
+                "ok": True,
+                "msg": "Connected to Dhan",
+                "data": limits.get("data", limits),
+                "available_margin": extract_available_margin(limits),
+                "token": get_dhan_status(),
+            })
         return jsonify({"ok": False, "msg": "Connection failed", "data": limits})
     except Exception as e:
         return jsonify({"ok": False, "msg": str(e)})

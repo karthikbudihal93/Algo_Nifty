@@ -510,7 +510,14 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
         </div>
 
         <div class="card">
-          <div class="card-title">Latest Stored Bars</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px">
+            <div class="card-title" style="margin-bottom:0">Stored Bars</div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <button onclick="changeAtmPage(-1)" id="atm-prev-page">Previous</button>
+              <span id="atm-page-info" style="font-size:12px;color:var(--text2)">Page 1</span>
+              <button onclick="changeAtmPage(1)" id="atm-next-page">Next</button>
+            </div>
+          </div>
           <table class="trade-table">
             <thead><tr><th>Timestamp</th><th>ATM Strike</th><th>Spot Close</th><th>CE Symbol</th><th>CE Close</th><th>PE Symbol</th><th>PE Close</th></tr></thead>
             <tbody id="atm-table-body"><tr><td colspan="7" style="text-align:center;color:var(--text2);padding:20px">No ATM data loaded yet</td></tr></tbody>
@@ -555,8 +562,8 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
 
         <div class="card">
           <div class="card-title">Risk Management</div>
-          <div class="range-row"><label>Stop Loss %</label><input type="range" min="5" max="50" step="5" id="cfg-sl" value="10" oninput="document.getElementById('v-sl').textContent=this.value+'%'"><span class="range-val" id="v-sl">10%</span></div>
-          <div class="range-row"><label>Target %</label><input type="range" min="10" max="100" step="10" id="cfg-tp" value="30" oninput="document.getElementById('v-tp').textContent=this.value+'%'"><span class="range-val" id="v-tp">30%</span></div>
+          <div class="range-row"><label>Stop Loss %</label><input type="range" min="1" max="50" step="1" id="cfg-sl" value="12" oninput="document.getElementById('v-sl').textContent=this.value+'%'"><span class="range-val" id="v-sl">12%</span></div>
+          <div class="range-row"><label>Target %</label><input type="range" min="1" max="100" step="1" id="cfg-tp" value="24" oninput="document.getElementById('v-tp').textContent=this.value+'%'"><span class="range-val" id="v-tp">24%</span></div>
           <div class="range-row"><label>Trailing SL %</label><input type="range" min="0" max="20" step="1" id="cfg-tsl" value="5" oninput="document.getElementById('v-tsl').textContent=this.value+'%'"><span class="range-val" id="v-tsl">5%</span></div>
           <div class="range-row"><label>Max daily loss %</label><input type="range" min="5" max="25" step="5" id="cfg-mdl" value="10" oninput="document.getElementById('v-mdl').textContent=this.value+'%'"><span class="range-val" id="v-mdl">10%</span></div>
         </div>
@@ -566,7 +573,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px">
             <div>
               <div style="font-size:12px;font-weight:500;margin-bottom:10px">Breakout</div>
-              <div class="range-row" style="margin-bottom:6px"><label style="min-width:80px;font-size:12px">Lookback bars</label><input type="range" min="5" max="50" step="5" id="cfg-bo" value="20" oninput="document.getElementById('v-bo').textContent=this.value"><span class="range-val" id="v-bo">20</span></div>
+              <div class="range-row" style="margin-bottom:6px"><label style="min-width:80px;font-size:12px">Lookback bars</label><input type="range" min="5" max="50" step="1" id="cfg-bo" value="20" oninput="document.getElementById('v-bo').textContent=this.value"><span class="range-val" id="v-bo">20</span></div>
               <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="cfg-use-bo" checked> Enable</label>
             </div>
             <div>
@@ -578,7 +585,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
             <div>
               <div style="font-size:12px;font-weight:500;margin-bottom:10px">Moving Average</div>
               <div class="range-row" style="margin-bottom:4px"><label style="min-width:50px;font-size:12px">Fast EMA</label><input type="range" min="3" max="20" step="1" id="cfg-ma-fast" value="9" oninput="document.getElementById('v-ma-fast').textContent=this.value"><span class="range-val" id="v-ma-fast">9</span></div>
-              <div class="range-row" style="margin-bottom:6px"><label style="min-width:50px;font-size:12px">Slow EMA</label><input type="range" min="15" max="50" step="5" id="cfg-ma-slow" value="21" oninput="document.getElementById('v-ma-slow').textContent=this.value"><span class="range-val" id="v-ma-slow">21</span></div>
+              <div class="range-row" style="margin-bottom:6px"><label style="min-width:50px;font-size:12px">Slow EMA</label><input type="range" min="15" max="50" step="1" id="cfg-ma-slow" value="21" oninput="document.getElementById('v-ma-slow').textContent=this.value"><span class="range-val" id="v-ma-slow">21</span></div>
               <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="cfg-use-ma" checked> Enable</label>
             </div>
           </div>
@@ -595,7 +602,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
         <div class="card">
           <div class="card-title">Entry / Exit Timing</div>
           <div class="form-row col4">
-            <div class="form-group"><label>Entry window start</label><input type="time" id="cfg-entry-start" value="09:20"></div>
+            <div class="form-group"><label>Entry window start</label><input type="time" id="cfg-entry-start" value="09:35"></div>
             <div class="form-group"><label>Entry window end</label><input type="time" id="cfg-entry-end" value="14:30"></div>
             <div class="form-group"><label>Force exit time</label><input type="time" id="cfg-force-exit" value="15:15"></div>
             <div class="form-group"><label>Candle interval (min)</label>
@@ -624,6 +631,17 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           </div>
           <button class="btn-blue" id="dhan-connect-btn" onclick="saveDhan()">Save & Connect</button>
           <span id="dhan-saved" style="font-size:12px;color:var(--green);margin-left:10px;display:none">✓ Saved</span>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Dhan API Status</div>
+          <div class="position-details">
+            <div class="pos-row"><span class="pos-key">Connection</span><span class="pos-val" id="dhan-status-line">Checking...</span></div>
+            <div class="pos-row"><span class="pos-key">Client ID</span><span class="pos-val" id="dhan-status-client">-</span></div>
+            <div class="pos-row"><span class="pos-key">API key generated</span><span class="pos-val" id="dhan-token-generated">-</span></div>
+            <div class="pos-row"><span class="pos-key">Token expires</span><span class="pos-val" id="dhan-token-expiry">-</span></div>
+            <div class="pos-row"><span class="pos-key">Available margin</span><span class="pos-val" id="dhan-available-margin">-</span></div>
+          </div>
         </div>
 
         <div class="card">
@@ -666,6 +684,9 @@ let tradeMode = 'paper';
 let tradeModeHydrated = false;
 let tradeModeUserSelected = false;
 let atmChart, atmCandleSeries;
+let atmDataPage = 1;
+const atmPageSize = 20;
+let lastDailyLossNotice = '';
 
 // ── Navigation ──
 function switchPanel(id) {
@@ -846,6 +867,19 @@ function fmtRs(v) {
   const sign = n > 0 ? '+' : n < 0 ? '-' : '';
   return sign + 'Rs. ' + Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 }
+function fmtDateTime(value) {
+  if (!value) return '-';
+  const dt = new Date(value);
+  if (Number.isNaN(dt.getTime())) return '-';
+  return dt.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  });
+}
 function pnlClass(v) { return v > 0 ? 'pnl-pos' : v < 0 ? 'pnl-neg' : ''; }
 function sigClass(s) { return s === 'bullish' ? 'sig-bull' : s === 'bearish' ? 'sig-bear' : 'sig-neutral'; }
 function sigLabel(s, type) {
@@ -880,16 +914,31 @@ async function pollDhanConnection() {
     const pill = document.getElementById('dhan-pill');
     const dot = document.getElementById('dhan-dot');
     const text = document.getElementById('dhan-text');
+    const statusLine = document.getElementById('dhan-status-line');
+    const statusClient = document.getElementById('dhan-status-client');
+    const tokenGenerated = document.getElementById('dhan-token-generated');
+    const tokenExpiry = document.getElementById('dhan-token-expiry');
+    const marginEl = document.getElementById('dhan-available-margin');
     if (data.ok) {
       pill.classList.remove('bad');
       pill.classList.add('good');
       dot.className = 'dot good';
       text.textContent = 'Dhan connected';
+      if (statusLine) statusLine.textContent = 'Connected';
     } else {
       pill.classList.remove('good');
       pill.classList.add('bad');
       dot.className = 'dot bad';
       text.textContent = 'Dhan disconnected';
+      if (statusLine) statusLine.textContent = data.msg || 'Disconnected';
+    }
+    const token = data.token || {};
+    if (statusClient) statusClient.textContent = token.client_id || '-';
+    if (tokenGenerated) tokenGenerated.textContent = fmtDateTime(token.generated_at);
+    if (tokenExpiry) tokenExpiry.textContent = fmtDateTime(token.expires_at);
+    if (marginEl) {
+      const margin = Number(data.available_margin || 0);
+      marginEl.textContent = margin > 0 ? '₹' + margin.toLocaleString('en-IN', { maximumFractionDigits: 0 }) : '-';
     }
     return data;
   } catch(e) {}
@@ -943,14 +992,17 @@ async function loadAtmData() {
 
 async function refreshStoredDataPanel() {
   try {
-    const res = await fetch(API + '/api/data/atm?limit=100');
+    const res = await fetch(API + `/api/data/atm?limit=100&page=${atmDataPage}&page_size=${atmPageSize}`);
     const data = await res.json();
     if (!data.ok) {
       document.getElementById('atm-meta').textContent = data.msg || 'No ATM data available';
       return;
     }
     const rows = data.rows || [];
-    document.getElementById('atm-row-count').textContent = data.count || rows.length;
+    const pageRows = data.page_rows || rows.slice(-atmPageSize);
+    const pager = data.pagination || { page: atmDataPage, total_pages: 1, has_prev: false, has_next: false, total_rows: data.count || rows.length };
+    atmDataPage = pager.page || atmDataPage;
+    document.getElementById('atm-row-count').textContent = pager.total_rows || data.count || rows.length;
     document.getElementById('atm-last-close').textContent = data.latest ? Number(data.latest.close).toFixed(2) : '--';
     document.getElementById('atm-last-strike').textContent = data.latest?.atm_strike ?? '--';
     document.getElementById('atm-source-file').textContent = (data.file || '').split(/[\\/]/).slice(-2).join('/');
@@ -961,7 +1013,11 @@ async function refreshStoredDataPanel() {
         : 'No stored bars available';
       updateOptionCharts(rows, data.latest);
 
-      const tableRows = rows.slice(-20).reverse();
+      document.getElementById('atm-page-info').textContent = `Page ${pager.page || 1} of ${pager.total_pages || 1}`;
+      document.getElementById('atm-prev-page').disabled = !pager.has_prev;
+      document.getElementById('atm-next-page').disabled = !pager.has_next;
+
+      const tableRows = pageRows.slice().reverse();
     document.getElementById('atm-table-body').innerHTML = tableRows.map(r => `
       <tr>
         <td style="color:#8b949e">${r.timestamp}</td>
@@ -996,6 +1052,11 @@ async function refreshStoredDataPanel() {
 }
 
 loadAtmData = refreshStoredDataPanel;
+
+function changeAtmPage(delta) {
+  atmDataPage = Math.max(1, atmDataPage + delta);
+  refreshStoredDataPanel();
+}
 
 function updateDashboard(s) {
   const price = s.nifty_price || lastPrice;
@@ -1073,13 +1134,23 @@ function updateDashboard(s) {
     if (el) el.style.display = isExpiry ? 'flex' : 'none';
   });
   const blocked = s.blocked_reason;
+  const isDailyLossBlocked = typeof blocked === 'string' && blocked.toLowerCase().includes('daily loss limit reached');
   ['blocked-banner','paper-blocked'].forEach((id, i) => {
     const el = document.getElementById(id);
     if (!el) return;
     el.style.display = blocked ? 'flex' : 'none';
     const msg = document.getElementById(i === 0 ? 'blocked-msg' : 'paper-blocked-msg');
-    if (msg && blocked) msg.textContent = blocked;
+    if (msg && blocked) {
+      msg.textContent = isDailyLossBlocked
+        ? `Daily loss limit reached. Trading stopped for today. ${blocked.replace(/^Daily loss limit reached\. Trading stopped for today\.\s*/i, '')}`.trim()
+        : blocked;
+    }
   });
+  if (isDailyLossBlocked && blocked !== lastDailyLossNotice) {
+    lastDailyLossNotice = blocked;
+  } else if (!blocked) {
+    lastDailyLossNotice = '';
+  }
 }
 
 function updateSigBadge(id, signal, label) {
@@ -1247,9 +1318,9 @@ async function loadConfig() {
   document.getElementById('cfg-underlying').value = cfg.underlying || 'NIFTY 50';
   document.getElementById('cfg-expiry').value = cfg.expiry || 'weekly';
   document.getElementById('cfg-strike').value = cfg.strike_type || 'ATM';
-  document.getElementById('cfg-sl').value = cfg.sl_pct ?? 10;
+  document.getElementById('cfg-sl').value = cfg.sl_pct ?? 12;
   document.getElementById('v-sl').textContent = `${document.getElementById('cfg-sl').value}%`;
-  document.getElementById('cfg-tp').value = cfg.tp_pct ?? 30;
+  document.getElementById('cfg-tp').value = cfg.tp_pct ?? 24;
   document.getElementById('v-tp').textContent = `${document.getElementById('cfg-tp').value}%`;
   document.getElementById('cfg-tsl').value = cfg.trailing_sl_pct ?? 5;
   document.getElementById('v-tsl').textContent = `${document.getElementById('cfg-tsl').value}%`;
@@ -1268,7 +1339,7 @@ async function loadConfig() {
   document.getElementById('cfg-use-bo').checked = cfg.use_breakout ?? true;
   document.getElementById('cfg-use-rsi').checked = cfg.use_rsi ?? true;
   document.getElementById('cfg-use-ma').checked = cfg.use_ma ?? true;
-  document.getElementById('cfg-entry-start').value = cfg.entry_start || '09:20';
+  document.getElementById('cfg-entry-start').value = cfg.entry_start || '09:35';
   document.getElementById('cfg-entry-end').value = cfg.entry_end || '14:30';
   document.getElementById('cfg-force-exit').value = cfg.force_exit || '15:15';
   document.getElementById('cfg-candle').value = cfg.candle_interval ?? 5;
