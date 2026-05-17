@@ -295,6 +295,10 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
                 <span style="color:var(--text2)">MA Crossover</span>
                 <span class="signal-badge sig-neutral" id="dash-ma-sig">—</span>
               </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;padding:7px 0;border-bottom:1px solid var(--border)">
+                <span style="color:var(--text2)">Pullback</span>
+                <span class="signal-badge sig-neutral" id="dash-pb-sig">—</span>
+              </div>
               <div class="combined-signal" style="margin-top:4px">
                 <span class="combined-label">Decision</span>
                 <span class="combined-val" id="dash-combined">Waiting</span>
@@ -458,7 +462,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
         <div class="card">
           <div class="card-title">Backtest Parameters</div>
           <div class="form-row col4">
-            <div class="form-group"><label>From date</label><input type="date" id="bt-from" value="2024-06-01"></div>
+            <div class="form-group"><label>From date</label><input type="date" id="bt-from" value="2026-04-20"></div>
             <div class="form-group"><label>To date</label><input type="date" id="bt-to" value="2024-12-31"></div>
             <div class="form-group"><label>Capital ₹</label><input type="number" id="bt-cap" value="100000"></div>
             <div class="form-group"><label>Brokerage/trade ₹</label><input type="number" id="bt-brok" value="20"></div>
@@ -487,7 +491,14 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
             <div class="chart-wrap" style="height:180px"><canvas id="pnlDistChart" role="img" aria-label="P&L per trade">P&L distribution</canvas></div>
           </div>
           <div class="card">
-            <div class="card-title">Trade Log (last 30)</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px">
+              <div class="card-title" style="margin-bottom:0">Trade Log</div>
+              <div style="display:flex;align-items:center;gap:8px">
+                <button onclick="changeBacktestTradePage(-1)" id="bt-prev-page">Previous</button>
+                <span id="bt-page-info" style="font-size:12px;color:var(--text2)">Page 1</span>
+                <button onclick="changeBacktestTradePage(1)" id="bt-next-page">Next</button>
+              </div>
+            </div>
             <table class="trade-table">
               <thead><tr><th>Date</th><th>Type</th><th>Strike</th><th>Entry ₹</th><th>Exit ₹</th><th>Qty</th><th>P&L</th><th>Reason</th></tr></thead>
               <tbody id="bt-trade-body"></tbody>
@@ -570,7 +581,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
 
         <div class="card">
           <div class="card-title">Signal Configuration</div>
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px">
+          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px">
             <div>
               <div style="font-size:12px;font-weight:500;margin-bottom:10px">Breakout</div>
               <div class="range-row" style="margin-bottom:6px"><label style="min-width:80px;font-size:12px">Lookback bars</label><input type="range" min="5" max="50" step="1" id="cfg-bo" value="20" oninput="document.getElementById('v-bo').textContent=this.value"><span class="range-val" id="v-bo">20</span></div>
@@ -588,6 +599,12 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
               <div class="range-row" style="margin-bottom:6px"><label style="min-width:50px;font-size:12px">Slow EMA</label><input type="range" min="15" max="50" step="1" id="cfg-ma-slow" value="21" oninput="document.getElementById('v-ma-slow').textContent=this.value"><span class="range-val" id="v-ma-slow">21</span></div>
               <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="cfg-use-ma" checked> Enable</label>
             </div>
+            <div>
+              <div style="font-size:12px;font-weight:500;margin-bottom:10px">Pullback</div>
+              <div class="range-row" style="margin-bottom:4px"><label style="min-width:80px;font-size:12px">Lookback bars</label><input type="range" min="3" max="20" step="1" id="cfg-pb-lookback" value="6" oninput="document.getElementById('v-pb-lookback').textContent=this.value"><span class="range-val" id="v-pb-lookback">6</span></div>
+              <div class="range-row" style="margin-bottom:6px"><label style="min-width:80px;font-size:12px">EMA buffer %</label><input type="range" min="0" max="2" step="0.1" id="cfg-pb-buffer" value="0.5" oninput="document.getElementById('v-pb-buffer').textContent=parseFloat(this.value).toFixed(1)+'%'"><span class="range-val" id="v-pb-buffer">0.5%</span></div>
+              <div style="font-size:12px;color:var(--text2)">Separate trend-pullback-reclaim logic. Classic mode is unchanged unless you switch below.</div>
+            </div>
           </div>
           <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
             <label style="font-size:12px;color:var(--text2);margin-bottom:6px;display:block">Signal combination logic</label>
@@ -595,6 +612,13 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
               <button class="toggle-btn" id="tog-AND" onclick="setSigLogic('AND')">ALL agree (AND)</button>
               <button class="toggle-btn" id="tog-OR" onclick="setSigLogic('OR')">ANY one (OR)</button>
               <button class="toggle-btn active" id="tog-2of3" onclick="setSigLogic('2of3')">2 of 3</button>
+            </div>
+          </div>
+          <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
+            <label style="font-size:12px;color:var(--text2);margin-bottom:6px;display:block">Strategy mode</label>
+            <div class="toggle-group" style="max-width:320px">
+              <button class="toggle-btn active" id="tog-strategy-classic" onclick="setStrategyMode('classic')">Classic</button>
+              <button class="toggle-btn" id="tog-strategy-pullback" onclick="setStrategyMode('pullback')">Pullback</button>
             </div>
           </div>
         </div>
@@ -683,9 +707,14 @@ let optType = 'AUTO', sigLogic = '2of3';
 let tradeMode = 'paper';
 let tradeModeHydrated = false;
 let tradeModeUserSelected = false;
+let entryStrategyMode = 'classic';
 let atmChart, atmCandleSeries;
 let atmDataPage = 1;
 const atmPageSize = 20;
+let backtestTradePage = 1;
+const backtestTradePageSize = 100;
+let backtestTrades = [];
+let backtestTradeTotal = 0;
 let lastDailyLossNotice = '';
 
 // ── Navigation ──
@@ -1102,9 +1131,12 @@ function updateDashboard(s) {
   updateSigBadge('dash-bo-sig', sig.breakout?.signal);
   updateSigBadge('dash-rsi-sig', sig.rsi?.signal, sig.rsi?.value != null ? 'RSI ' + sig.rsi.value.toFixed(1) : null);
   updateSigBadge('dash-ma-sig', sig.ma?.signal);
+  updateSigBadge('dash-pb-sig', sig.pullback?.signal);
   const dc = document.getElementById('dash-combined');
-  dc.textContent = sigLabel(sig.combined, 'combined');
-  dc.style.color = sig.combined === 'bullish' ? '#3fb950' : sig.combined === 'bearish' ? '#f85149' : '#8b949e';
+  const decisionSignal = sig.selected ?? sig.combined;
+  const decisionSource = sig.selected_source === 'pullback' ? 'Pullback' : 'Classic';
+  dc.textContent = `${sigLabel(decisionSignal, 'combined')} (${decisionSource})`;
+  dc.style.color = decisionSignal === 'bullish' ? '#3fb950' : decisionSignal === 'bearish' ? '#f85149' : '#8b949e';
 
   // Status
   const dot = document.getElementById('status-dot');
@@ -1210,8 +1242,9 @@ function updateSignalPanel(s) {
   updateSigBadge('s-bo-sig', bo.signal);
 
   const sc = document.getElementById('s-combined');
-  sc.textContent = sigLabel(sig.combined, 'combined');
-  sc.style.color = sig.combined === 'bullish' ? '#3fb950' : sig.combined === 'bearish' ? '#f85149' : '#8b949e';
+  const decisionSignal = sig.selected ?? sig.combined;
+  sc.textContent = sigLabel(decisionSignal, 'combined');
+  sc.style.color = decisionSignal === 'bullish' ? '#3fb950' : decisionSignal === 'bearish' ? '#f85149' : '#8b949e';
 }
 
 function reasonColor(reason) {
@@ -1312,6 +1345,10 @@ function setSigLogic(v) {
   sigLogic = v;
   ['AND','OR','2of3'].forEach(x => document.getElementById('tog-'+x)?.classList.toggle('active', x === v));
 }
+function setStrategyMode(v) {
+  entryStrategyMode = v;
+  ['classic','pullback'].forEach(x => document.getElementById('tog-strategy-' + x)?.classList.toggle('active', x === v));
+}
 async function loadConfig() {
   const res = await fetch(API + '/api/config');
   const cfg = await res.json();
@@ -1328,6 +1365,10 @@ async function loadConfig() {
   document.getElementById('v-mdl').textContent = `${document.getElementById('cfg-mdl').value}%`;
   document.getElementById('cfg-bo').value = cfg.breakout_bars ?? 20;
   document.getElementById('v-bo').textContent = document.getElementById('cfg-bo').value;
+  document.getElementById('cfg-pb-lookback').value = cfg.pullback_lookback_bars ?? 6;
+  document.getElementById('v-pb-lookback').textContent = document.getElementById('cfg-pb-lookback').value;
+  document.getElementById('cfg-pb-buffer').value = cfg.pullback_ema_buffer_pct ?? 0.5;
+  document.getElementById('v-pb-buffer').textContent = `${parseFloat(document.getElementById('cfg-pb-buffer').value).toFixed(1)}%`;
   document.getElementById('cfg-rsi-ob').value = cfg.rsi_overbought ?? 70;
   document.getElementById('v-rsi-ob').textContent = document.getElementById('cfg-rsi-ob').value;
   document.getElementById('cfg-rsi-os').value = cfg.rsi_oversold ?? 30;
@@ -1345,6 +1386,7 @@ async function loadConfig() {
   document.getElementById('cfg-candle').value = cfg.candle_interval ?? 5;
   setOptType(cfg.option_type || 'AUTO');
   setSigLogic(cfg.signal_logic || '2of3');
+  setStrategyMode(cfg.strategy_mode || 'classic');
 }
 async function saveConfig() {
   const cfg = {
@@ -1357,6 +1399,8 @@ async function saveConfig() {
     trailing_sl_pct: parseFloat(document.getElementById('cfg-tsl').value),
     max_daily_loss_pct: parseInt(document.getElementById('cfg-mdl').value),
     breakout_bars: parseInt(document.getElementById('cfg-bo').value),
+    pullback_lookback_bars: parseInt(document.getElementById('cfg-pb-lookback').value),
+    pullback_ema_buffer_pct: parseFloat(document.getElementById('cfg-pb-buffer').value),
     rsi_overbought: parseInt(document.getElementById('cfg-rsi-ob').value),
     rsi_oversold: parseInt(document.getElementById('cfg-rsi-os').value),
     ma_fast: parseInt(document.getElementById('cfg-ma-fast').value),
@@ -1364,6 +1408,7 @@ async function saveConfig() {
     use_breakout: document.getElementById('cfg-use-bo').checked,
     use_rsi: document.getElementById('cfg-use-rsi').checked,
     use_ma: document.getElementById('cfg-use-ma').checked,
+    strategy_mode: entryStrategyMode,
     signal_logic: sigLogic,
     entry_start: document.getElementById('cfg-entry-start').value,
     entry_end: document.getElementById('cfg-entry-end').value,
@@ -1445,7 +1490,18 @@ function renderBacktest(bt) {
     options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { font: { size: 10 }, color: '#8b949e' }, grid: { display: false } }, y: { ticks: { callback: v => '₹' + v, font: { size: 10 }, color: '#8b949e' }, grid: { color: 'rgba(255,255,255,0.04)' } } } }
   });
 
-  document.getElementById('bt-trade-body').innerHTML = (bt.trades || []).map(t =>
+  backtestTrades = bt.trades || [];
+  backtestTradeTotal = bt.total_trades ?? backtestTrades.length;
+  backtestTradePage = 1;
+  renderBacktestTradePage();
+}
+
+function renderBacktestTradePage() {
+  const totalPages = Math.max(1, Math.ceil(backtestTrades.length / backtestTradePageSize));
+  backtestTradePage = Math.min(Math.max(1, backtestTradePage), totalPages);
+  const start = (backtestTradePage - 1) * backtestTradePageSize;
+  const rows = backtestTrades.slice(start, start + backtestTradePageSize);
+  document.getElementById('bt-trade-body').innerHTML = rows.map(t =>
     `<tr>
       <td style="color:#8b949e">${t.date}</td>
       <td><span class="badge badge-${t.option_type.toLowerCase()}">${t.option_type}</span></td>
@@ -1453,7 +1509,25 @@ function renderBacktest(bt) {
       <td class="${pnlClass(t.pnl)}">${fmtRs(t.pnl)}</td>
       <td style="color:${reasonColor(t.reason)};font-size:11px">${t.reason}</td>
     </tr>`
-  ).join('');
+  ).join('') || '<tr><td colspan="8" style="text-align:center;color:#8b949e;padding:18px">No trades</td></tr>';
+  const pageInfo = document.getElementById('bt-page-info');
+  if (pageInfo) {
+    const shownStart = backtestTrades.length ? start + 1 : 0;
+    const shownEnd = Math.min(start + rows.length, backtestTrades.length);
+    const mismatch = backtestTrades.length !== backtestTradeTotal
+      ? ` • server returned ${backtestTrades.length}`
+      : '';
+    pageInfo.textContent = `Showing ${shownStart}-${shownEnd} of ${backtestTradeTotal} trades${mismatch}`;
+  }
+  const prev = document.getElementById('bt-prev-page');
+  const next = document.getElementById('bt-next-page');
+  if (prev) prev.disabled = backtestTradePage <= 1;
+  if (next) next.disabled = backtestTradePage >= totalPages;
+}
+
+function changeBacktestTradePage(delta) {
+  backtestTradePage += delta;
+  renderBacktestTradePage();
 }
 
 function loadBotCodeDisplay() {

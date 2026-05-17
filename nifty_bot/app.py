@@ -48,10 +48,15 @@ bot_state = {
         "rsi": {"value": 50.0, "signal": "neutral"},
         "ma":  {"fast": 0.0, "slow": 0.0, "signal": "neutral"},
         "breakout": {"high": 0.0, "low": 0.0, "signal": "neutral"},
-        "combined": "neutral"
+        "pullback": {"signal": "neutral", "lookback": 6, "ema_buffer_pct": 0.5, "recent_min": 0.0, "recent_max": 0.0},
+        "combined": "neutral",
+        "selected": "neutral",
+        "selected_source": "classic",
+        "strategy_mode": "classic",
     },
     "last_update": None,
     "last_live_price_update": None,
+    "last_daily_reset_date": None,
     "blocked_reason": None
 }
 
@@ -108,6 +113,9 @@ DEFAULT_CONFIG = {
     "ma_fast": 5,
     "ma_slow": 20,
     "breakout_bars": 30,
+    "strategy_mode": "classic",
+    "pullback_lookback_bars": 6,
+    "pullback_ema_buffer_pct": 0.5,
     "signal_logic": "AND",
     "entry_start": "09:35",
     "entry_end": "14:30",
@@ -201,6 +209,37 @@ def restore_bot_metrics_from_trades():
     bot_state["total_trades"] = len(realized_trades)
     bot_state["trades_today"] = len(today_realized)
     bot_state["wins"] = sum(1 for t in realized_trades if (safe_float(t.get("pnl"), 0.0) or 0.0) > 0)
+
+def refresh_daily_metrics_from_trades(today=None):
+    today = today or datetime.date.today()
+    realized_trades = [t for t in trade_log if str(t.get("type")) == "EXIT"]
+    today_realized = [
+        t for t in realized_trades
+        if parse_iso_date(str(t.get("timestamp", ""))[:10], fallback=None) == today
+    ]
+    bot_state["today_pnl"] = round(sum(safe_float(t.get("pnl"), 0.0) or 0.0 for t in today_realized), 2)
+    bot_state["trades_today"] = len(today_realized)
+
+def reset_daily_metrics_if_due(now=None):
+    now = now or datetime.datetime.now()
+    reset_time = datetime.time(9, 0)
+    today_key = now.date().isoformat()
+    if now.time() < reset_time or bot_state.get("last_daily_reset_date") == today_key:
+        return False
+
+    refresh_daily_metrics_from_trades(now.date())
+    bot_state["last_daily_reset_date"] = today_key
+    if bot_state.get("blocked_reason") and "Daily loss limit" in str(bot_state.get("blocked_reason")):
+        bot_state["blocked_reason"] = None
+    bot_state["last_update"] = now.isoformat()
+    logger.info(
+        "Daily P&L counters reset/refreshed for %s at %s. today_pnl=%s trades_today=%s",
+        today_key,
+        now.strftime("%H:%M:%S"),
+        bot_state.get("today_pnl"),
+        bot_state.get("trades_today"),
+    )
+    return True
 
 def restore_open_position_from_trades():
     open_trade = None
@@ -414,6 +453,7 @@ def get_dhan_status():
 def start_bot(mode="paper"):
     if bot_state["running"]:
         return False
+    reset_daily_metrics_if_due()
     bot_state["mode"] = mode
     bot_state["running"] = True
     bot_state["status"] = "starting"
@@ -471,8 +511,20 @@ def dhan_token_renewer_loop():
             logger.warning("Dhan token renewer loop error: %s", e)
         time.sleep(5)
 
+def daily_reset_loop():
+    while True:
+        try:
+            reset_daily_metrics_if_due()
+        except Exception as e:
+            logger.warning("Daily reset loop error: %s", e)
+        time.sleep(30)
+
 def start_dhan_token_renewer():
     thread = threading.Thread(target=dhan_token_renewer_loop, daemon=True)
+    thread.start()
+
+def start_daily_reset_scheduler():
+    thread = threading.Thread(target=daily_reset_loop, daemon=True)
     thread.start()
 
 def save_trades():
@@ -1033,6 +1085,38 @@ def compute_ema(prices, period):
         ema = p * k + ema * (1 - k)
     return round(ema, 2)
 
+def compute_pullback_signal(prices, ema_fast, ema_slow, cfg=None):
+    cfg = cfg or config
+    lookback = max(3, int(cfg.get("pullback_lookback_bars", 6) or 6))
+    buffer_pct = max(0.0, float(cfg.get("pullback_ema_buffer_pct", 0.5) or 0.5))
+    buffer = buffer_pct / 100
+    recent = prices[-lookback:] if len(prices) >= lookback else prices[:]
+    curr = prices[-1]
+    prior = recent[:-1] if len(recent) > 1 else recent[:]
+    recent_min = min(prior) if prior else curr
+    recent_max = max(prior) if prior else curr
+
+    bullish = (
+        ema_fast > ema_slow and
+        curr > ema_fast and
+        recent_min <= ema_fast * (1 + buffer) and
+        recent_min >= ema_slow * (1 - buffer)
+    )
+    bearish = (
+        ema_fast < ema_slow and
+        curr < ema_fast and
+        recent_max >= ema_fast * (1 - buffer) and
+        recent_max <= ema_slow * (1 + buffer)
+    )
+    signal = "bullish" if bullish else "bearish" if bearish else "neutral"
+    return {
+        "signal": signal,
+        "lookback": lookback,
+        "ema_buffer_pct": buffer_pct,
+        "recent_min": round(recent_min, 2),
+        "recent_max": round(recent_max, 2),
+    }
+
 def compute_signals(prices, cfg=None):
     cfg = cfg or config
     rsi_val  = compute_rsi(prices, cfg.get("rsi_period", 14))
@@ -1050,6 +1134,8 @@ def compute_signals(prices, cfg=None):
                "bearish" if ema_fast < ema_slow else "neutral"
     bo_sig   = "bullish" if curr > bo_high else \
                "bearish" if curr < bo_low  else "neutral"
+    pullback = compute_pullback_signal(prices, ema_fast, ema_slow, cfg)
+    pull_sig = pullback["signal"]
 
     active = []
     if cfg.get("use_rsi",       True): active.append(rsi_sig)
@@ -1067,11 +1153,19 @@ def compute_signals(prices, cfg=None):
     else:   # 2of3
         combined = "bullish" if bulls >= 2 else "bearish" if bears >= 2 else "neutral"
 
+    strategy_mode = str(cfg.get("strategy_mode", "classic") or "classic").lower()
+    selected = pull_sig if strategy_mode == "pullback" else combined
+    selected_source = "pullback" if strategy_mode == "pullback" else "classic"
+
     return {
         "rsi":      {"value": rsi_val, "signal": rsi_sig},
         "ma":       {"fast": ema_fast, "slow": ema_slow, "signal": ma_sig},
         "breakout": {"high": round(bo_high,2), "low": round(bo_low,2), "signal": bo_sig},
-        "combined": combined
+        "pullback": pullback,
+        "combined": combined,
+        "selected": selected,
+        "selected_source": selected_source,
+        "strategy_mode": strategy_mode,
     }
 
 # ─────────────────────────────────────────
@@ -1548,6 +1642,7 @@ def reset_bot_state(clear_trades=False):
         "portfolio": config.get("initial_capital", 10000),
         "last_update": None,
         "last_live_price_update": None,
+        "last_daily_reset_date": None,
     })
     if clear_trades:
         trade_log = []
@@ -1611,6 +1706,7 @@ def bot_tick():
     global bot_state
     if not bot_state["running"]:
         return
+    reset_daily_metrics_if_due()
     mode = bot_state.get("mode", "paper")
     market_timestamp = None
 
@@ -1778,14 +1874,14 @@ def bot_tick():
             bot_state["open_position"]["unrealized"]    = unrealized
 
     # ── Check for new entry ──
-    elif not blocked and signals["combined"] in ("bullish", "bearish"):
+    elif not blocked and signals.get("selected") in ("bullish", "bearish"):
         opt_cfg = config.get("option_type", "AUTO")
         if opt_cfg == "CE":
             option_type = "CE"
         elif opt_cfg == "PE":
             option_type = "PE"
         else:
-            option_type = "CE" if signals["combined"] == "bullish" else "PE"
+            option_type = "CE" if signals["selected"] == "bullish" else "PE"
 
         atm_strike = get_atm_strike(price)
         try:
@@ -1900,7 +1996,7 @@ def bot_tick():
             "super_order_prices": super_order_prices,
         }
         add_trade("ENTRY", option_type, strike, premium, None, qty, 0,
-                  f"Signal: {signals['combined']}", {
+                  f"Signal: {signals['selected']} ({signals.get('selected_source', 'classic')})", {
                       "security_id": security_id,
                       "entry_order_id": entry_order_id,
                       "super_order_id": entry_order_id,
@@ -2023,6 +2119,9 @@ def run_option_archive_backtest(params):
         "ma_fast",
         "ma_slow",
         "breakout_bars",
+        "strategy_mode",
+        "pullback_lookback_bars",
+        "pullback_ema_buffer_pct",
         "signal_logic",
         "use_breakout",
         "use_rsi",
@@ -2035,8 +2134,8 @@ def run_option_archive_backtest(params):
     brokerage = params.get("brokerage", 20)
     from_date = parse_iso_date(params.get("from_date"), datetime.date.today())
     to_date = parse_iso_date(params.get("to_date"), datetime.date.today())
-    sl_pct = params.get("sl_pct", 20) / 100
-    tp_pct = params.get("tp_pct", 40) / 100
+    sl_pct = params.get("sl_pct", bt_cfg.get("sl_pct", 20)) / 100
+    tp_pct = params.get("tp_pct", bt_cfg.get("tp_pct", 40)) / 100
     trailing_sl_pct = params.get("trailing_sl_pct", bt_cfg.get("trailing_sl_pct", 5)) / 100
     max_daily_loss_pct = params.get("max_daily_loss_pct", bt_cfg.get("max_daily_loss_pct", 10))
     lot_size = bt_cfg.get("lot_size", 65)
@@ -2131,7 +2230,7 @@ def run_option_archive_backtest(params):
             continue
 
         signals = compute_signals(close_history, bt_cfg)
-        combined = signals["combined"]
+        combined = signals.get("selected", signals.get("combined"))
         if combined not in ("bullish", "bearish"):
             continue
 
@@ -2213,6 +2312,8 @@ def run_option_archive_backtest(params):
         "total_pnl": total_pnl,
         "win_rate": win_rate,
         "total_trades": n,
+        "returned_trades": len(trades_list),
+        "trades_truncated": False,
         "wins": wins,
         "losses": n - wins,
         "max_drawdown": round(max_dd, 2),
@@ -2221,7 +2322,7 @@ def run_option_archive_backtest(params):
         "final_capital": round(equity, 2),
         "equity_curve": equity_curve,
         "pnl_series": pnl_series[-50:],
-        "trades": trades_list[-30:],
+        "trades": trades_list,
         "data_source": DHAN_DATA_DIR,
         "from_date": from_date.isoformat(),
         "to_date": to_date.isoformat(),
@@ -2238,6 +2339,9 @@ def run_option_archive_backtest(params):
             "ma_slow": bt_cfg.get("ma_slow"),
             "breakout_bars": bt_cfg.get("breakout_bars"),
             "signal_logic": bt_cfg.get("signal_logic"),
+            "strategy_mode": bt_cfg.get("strategy_mode"),
+            "pullback_lookback_bars": bt_cfg.get("pullback_lookback_bars"),
+            "pullback_ema_buffer_pct": bt_cfg.get("pullback_ema_buffer_pct"),
             "use_breakout": bt_cfg.get("use_breakout"),
             "use_rsi": bt_cfg.get("use_rsi"),
             "use_ma": bt_cfg.get("use_ma"),
@@ -2263,6 +2367,7 @@ def index():
 
 @app.route("/api/state")
 def api_state():
+    reset_daily_metrics_if_due()
     refresh_live_open_position_prices()
     return jsonify(bot_state)
 
@@ -2431,6 +2536,9 @@ def api_backtest():
         "ma_fast",
         "ma_slow",
         "breakout_bars",
+        "strategy_mode",
+        "pullback_lookback_bars",
+        "pullback_ema_buffer_pct",
         "signal_logic",
         "use_breakout",
         "use_rsi",
@@ -2459,6 +2567,7 @@ if __name__ == "__main__":
     prefetch_nifty_history()
     prefetch_intraday_spot_history()
     start_dhan_token_renewer()
+    start_daily_reset_scheduler()
     start_dhan_data_collector()
     auto_start_bot_at_configured_time()
     print("\n" + "="*55)
