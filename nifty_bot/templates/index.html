@@ -31,11 +31,12 @@
 body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 14px; min-height: 100vh; }
 
 /* ── Layout ── */
-.app { display: grid; grid-template-rows: 56px 1fr; height: 100vh; }
-.topbar { background: var(--bg2); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 20px; gap: 16px; position: sticky; top: 0; z-index: 100; }
-.topbar-logo { font-size: 15px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 8px; }
+.app { display: grid; grid-template-rows: 76px 1fr; height: 100vh; }
+.topbar { background: var(--bg2); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 20px; gap: 18px; position: sticky; top: 0; z-index: 100; }
+.topbar-logo { font-size: 15px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 10px; min-width: 190px; }
+.topbar-logo img { width: 64px; height: 64px; object-fit: contain; flex: 0 0 auto; display: block; }
 .topbar-logo span { color: var(--green); }
-.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .status-pill { display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 20px; font-size: 12px; background: var(--bg3); border: 1px solid var(--border); }
 .status-pill.good { border-color: rgba(63,185,80,0.3); background: rgba(63,185,80,0.08); }
 .status-pill.bad { border-color: rgba(248,81,73,0.3); background: rgba(248,81,73,0.08); }
@@ -191,6 +192,11 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
   .journal-layout { grid-template-columns: 1fr; }
 }
 @media (max-width: 700px) {
+  .app { grid-template-rows: auto 1fr; }
+  .topbar { align-items: flex-start; flex-wrap: wrap; padding: 8px 12px; }
+  .topbar-logo { min-width: 0; }
+  .topbar-logo img { width: 58px; height: 58px; }
+  .topbar-right { width: 100%; margin-left: 0; overflow-x: auto; padding-bottom: 4px; }
   .journal-summary-grid { grid-template-columns: 1fr; }
   .journal-month { font-size: 28px; }
   .journal-net { font-size: 34px; }
@@ -221,7 +227,10 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
 
   <!-- Top bar -->
   <div class="topbar">
-    <div class="topbar-logo">⚡ Nifty<span>Bot</span></div>
+    <div class="topbar-logo">
+      <img src="{{ url_for('static', filename='images/algo-trading-bot-logo.png') }}" alt="Algo Trading Bot logo">
+      <div>Nifty<span>Bot</span></div>
+    </div>
     <div class="topbar-right">
       <div class="nifty-ticker" style="padding:5px 12px;margin:0">
         <span class="nifty-label">NIFTY</span>
@@ -1253,6 +1262,12 @@ async function refreshStoredDataPanel() {
     const pager = data.pagination || { page: atmDataPage, total_pages: 1, has_prev: false, has_next: false, total_rows: data.count || rows.length };
     atmDataPage = pager.page || atmDataPage;
 
+    if (Array.isArray(pageRows) && pageRows.length) {
+      updateOptionCharts(pageRows, data.latest);
+    } else {
+      updateOptionCharts([], data.latest);
+    }
+
     document.getElementById('atm-meta').textContent = data.latest
       ? `Latest stored bar: ${data.latest.timestamp} | CE ${data.latest.ce_symbol || '--'}: ${data.latest.ce_close != null ? Number(data.latest.ce_close).toFixed(2) : 'NA'} | PE ${data.latest.pe_symbol || '--'}: ${data.latest.pe_close != null ? Number(data.latest.pe_close).toFixed(2) : 'NA'}`
       : 'No stored bars available';
@@ -1293,7 +1308,7 @@ function updateDashboard(s) {
   document.getElementById('top-change').style.color = chg >= 0 ? '#3fb950' : '#f85149';
 
   document.getElementById('dash-nifty').textContent = price.toLocaleString('en-IN', { minimumFractionDigits: 2 });
-  document.getElementById('dash-time').textContent = s.last_update ? new Date(s.last_update).toLocaleTimeString('en-IN') : '—';
+  document.getElementById('dash-time').textContent = s.last_update ? fmtDateTime(s.last_update) : '—';
 
   updatePriceCharts(price);
 
@@ -1316,7 +1331,8 @@ function updateDashboard(s) {
   if (s.open_position) {
     op.textContent = s.open_position.option_type;
     op.className = 'metric-value';
-    document.getElementById('d-open-sub').textContent = 'Strike ' + s.open_position.strike + ' | ₹' + (s.open_position.unrealized || 0).toFixed(0);
+    const updatedAt = fmtDateTime(s.open_position.broker_position_updated_at || s.last_live_price_update || s.last_update);
+    document.getElementById('d-open-sub').textContent = `Strike ${s.open_position.strike} | ₹${(s.open_position.unrealized || 0).toFixed(0)} | Updated ${updatedAt}`;
   } else {
     op.textContent = 'None'; op.className = 'metric-value neutral';
     document.getElementById('d-open-sub').textContent = '—';
@@ -1403,18 +1419,17 @@ function updatePaperPanel(s) {
     const p = s.open_position;
     const unreal = p.unrealized || 0;
     const pnlSource = p.pnl_source || 'Live LTP';
-    const refreshedAt = p.broker_position_updated_at
-      ? new Date(p.broker_position_updated_at).toLocaleTimeString('en-IN')
-      : null;
+    const refreshedAt = fmtDateTime(p.broker_position_updated_at || s.last_live_price_update || s.last_update);
     posEl.innerHTML = `<div class="position-card">
       <div class="pos-header">
-        <span class="badge badge-${p.option_type.toLowerCase()}">${p.option_type}</span>
+        <span class="badge badge-${(p.option_type || '').toLowerCase() || 'unknown'}">${p.option_type || '-'}</span>
         <span style="font-size:12px;color:var(--text2)">NIFTY ${p.strike}</span>
       </div>
       <div class="pos-row"><span class="pos-key">Entry price</span><span class="pos-val">₹${p.entry_price}</span></div>
       <div class="pos-row"><span class="pos-key">Current price</span><span class="pos-val">₹${(p.current_price || p.entry_price).toFixed(2)}</span></div>
+      <div class="pos-row"><span class="pos-key">Current price updated</span><span class="pos-val">${refreshedAt}</span></div>
       <div class="pos-row"><span class="pos-key">Qty</span><span class="pos-val">${p.qty}</span></div>
-      <div class="pos-row"><span class="pos-key">P&L source</span><span class="pos-val">${pnlSource}${refreshedAt ? ' @ ' + refreshedAt : ''}</span></div>
+      <div class="pos-row"><span class="pos-key">P&L source</span><span class="pos-val">${pnlSource}</span></div>
       <div class="pos-row" style="border:none"><span class="pos-key">Unrealized P&L</span><span class="pos-val ${pnlClass(unreal)}">${fmtRs(unreal)}</span></div>
     </div>`;
   } else {
@@ -1458,7 +1473,7 @@ function renderPaperTrades(trades) {
     return `<tr>
       <td style="color:#8b949e">${dt}</td>
       <td><span class="badge ${t.type === 'ENTRY' ? 'badge-entry' : 'badge-exit'}">${t.type}</span></td>
-      <td><span class="badge badge-${t.option_type.toLowerCase()}">${t.option_type}</span></td>
+      <td><span class="badge badge-${(t.option_type || '').toLowerCase() || 'unknown'}">${t.option_type || '-'}</span></td>
       <td>${t.strike}</td>
       <td>₹${t.entry_price}</td>
       <td>${t.exit_price != null ? '₹' + t.exit_price : '—'}</td>
@@ -1477,7 +1492,7 @@ function renderAllTrades(trades) {
     return `<tr>
       <td style="color:#8b949e;font-size:11px">${dt}</td>
       <td><span class="badge ${t.type === 'ENTRY' ? 'badge-entry' : 'badge-exit'}">${t.type}</span></td>
-      <td><span class="badge badge-${t.option_type.toLowerCase()}">${t.option_type}</span></td>
+      <td><span class="badge badge-${(t.option_type || '').toLowerCase() || 'unknown'}">${t.option_type || '-'}</span></td>
       <td>${t.strike}</td>
       <td>₹${t.entry_price}</td>
       <td>${t.exit_price != null ? '₹' + t.exit_price : '—'}</td>
@@ -1719,7 +1734,7 @@ function renderBacktestTradePage() {
   document.getElementById('bt-trade-body').innerHTML = rows.map(t =>
     `<tr>
       <td style="color:#8b949e">${t.date}</td>
-      <td><span class="badge badge-${t.option_type.toLowerCase()}">${t.option_type}</span></td>
+      <td><span class="badge badge-${(t.option_type || '').toLowerCase() || 'unknown'}">${t.option_type || '-'}</span></td>
       <td>${t.strike}</td><td>₹${t.entry.toFixed(2)}</td><td>₹${t.exit.toFixed(2)}</td><td>${t.qty}</td>
       <td class="${pnlClass(t.pnl)}">${fmtRs(t.pnl)}</td>
       <td style="color:${reasonColor(t.reason)};font-size:11px">${t.reason}</td>
@@ -1775,7 +1790,7 @@ window.onload = () => {
   setInterval(pollState, 10000);
   setInterval(pollTrades, 5000);
   setInterval(pollDhanConnection, 15000);
-  setInterval(loadAtmData, 15000);
+  setInterval(loadAtmData, 5000);
 };
 </script>
 </body>

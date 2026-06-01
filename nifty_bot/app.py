@@ -382,6 +382,7 @@ def restore_open_position_from_trades():
         "entry_order_response": open_trade.get("entry_order_response"),
         "super_order_id": open_trade.get("super_order_id"),
         "super_order_prices": open_trade.get("super_order_prices") or {},
+        "broker_position_updated_at": open_trade.get("broker_position_updated_at") or open_trade.get("timestamp"),
         "strategy_mode": restored_risk["strategy_mode"],
         "sl_pct": restored_risk["sl_pct"],
         "tp_pct": restored_risk["tp_pct"],
@@ -768,6 +769,16 @@ def prefetch_intraday_spot_history():
         )
     except Exception as e:
         logger.warning("Could not prefetch NIFTY 5-minute spot history on startup: %s", e)
+
+def prefetch_dhan_option_master():
+    try:
+        option_df = get_nifty_option_master()
+        logger.info(
+            "Cached %s NIFTY option contracts from Dhan security master",
+            len(option_df),
+        )
+    except Exception as e:
+        logger.warning("Could not prefetch Dhan option master on startup: %s", e)
 
 def safe_float(value, default=None):
     try:
@@ -1401,7 +1412,16 @@ def add_trade(trade_type, option_type, strike, entry_price, exit_price, qty, pnl
     return entry
 
 def get_atm_strike(price):
-    return round(price / 50) * 50
+    if price is None or pd.isna(price):
+        return None
+    return int(round(float(price) / 50.0) * 50)
+
+def resolve_atm_strike(atm_value, close_value):
+    strike = safe_float(atm_value)
+    if strike is not None:
+        return int(round(strike))
+    close = safe_float(close_value)
+    return get_atm_strike(close) if close is not None else None
 
 def get_selected_strike(base_strike, option_type, strike_type="ATM"):
     strike = int(round(safe_float(base_strike, 0) or 0))
@@ -2227,6 +2247,7 @@ def bot_tick():
             "entry_order_response": entry_order_response,
             "super_order_id": entry_order_id,
             "super_order_prices": super_order_prices,
+            "broker_position_updated_at": datetime.datetime.now().isoformat(),
             "strategy_mode": entry_risk_profile["strategy_mode"],
             "sl_pct": entry_risk_profile["sl_pct"],
             "tp_pct": entry_risk_profile["tp_pct"],
@@ -2296,9 +2317,18 @@ def get_option_row(option_cache, contract, timestamp):
         frame = load_option_archive(contract)
         option_cache[security_id] = frame if not frame.empty else pd.DataFrame()
     frame = option_cache[security_id]
-    if frame.empty or timestamp not in frame.index:
+    if frame.empty:
         return None
-    row = frame.loc[timestamp]
+    if timestamp in frame.index:
+        row = frame.loc[timestamp]
+    else:
+        try:
+            idx = frame.index.get_indexer([timestamp], method="nearest", tolerance=pd.Timedelta(minutes=5))[0]
+        except Exception:
+            idx = -1
+        if idx < 0:
+            return None
+        row = frame.iloc[idx]
     if isinstance(row, pd.DataFrame):
         row = row.iloc[-1]
     return row
@@ -2339,7 +2369,7 @@ def build_enriched_atm_rows(frame):
         close_price = safe_float(row.get("close"))
         strike = safe_float(row.get("atm_strike"))
         if strike is None and close_price is not None:
-          strike = get_atm_strike(close_price)
+            strike = get_atm_strike(close_price)
 
         enriched = row.to_dict()
         enriched["timestamp"] = timestamp.strftime("%Y-%m-%d %H:%M:%S")
@@ -2353,6 +2383,10 @@ def build_enriched_atm_rows(frame):
 
         for option_type, prefix in (("CE", "ce"), ("PE", "pe")):
             add_option_snapshot(enriched, trade_date, timestamp, strike, option_type, prefix)
+        add_option_snapshot(enriched, trade_date, timestamp, strike - 50, "CE", "itm_ce")
+        add_option_snapshot(enriched, trade_date, timestamp, strike + 50, "PE", "itm_pe")
+        add_option_snapshot(enriched, trade_date, timestamp, strike + 50, "CE", "otm_ce")
+        add_option_snapshot(enriched, trade_date, timestamp, strike - 50, "PE", "otm_pe")
 
         enriched_rows.append(enriched)
 
@@ -2632,6 +2666,11 @@ def index():
 
 @app.route("/api/state")
 def api_state():
+    # Ensure metrics reflect the persisted trade log (journal) so both
+    # the dashboard `today_pnl` and the journal view (from /api/trades)
+    # remain in sync. Load trades and restore metrics before returning.
+    load_trades()
+    restore_bot_metrics_from_trades()
     reset_daily_metrics_if_due()
     refresh_live_open_position_prices()
     return jsonify(bot_state)
@@ -2659,6 +2698,11 @@ def api_atm_data():
     if "timestamp" in df.columns:
         df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
         df = df.dropna(subset=["timestamp"]).sort_values("timestamp")
+    close_series = df["close"] if "close" in df.columns else pd.Series([None] * len(df), index=df.index)
+    if "atm_strike" not in df.columns:
+        df["atm_strike"] = [resolve_atm_strike(None, close) for close in close_series]
+    else:
+        df["atm_strike"] = [resolve_atm_strike(atm, close) for atm, close in zip(df["atm_strike"], close_series)]
 
     total_rows = len(df)
     total_pages = max(1, (total_rows + page_size - 1) // page_size)
@@ -2666,9 +2710,10 @@ def api_atm_data():
     page_end = max(total_rows - ((page - 1) * page_size), 0)
     page_start = max(page_end - page_size, 0)
 
-    rows = build_enriched_atm_rows(df.tail(limit))
-    page_rows = build_enriched_atm_rows(df.iloc[page_start:page_end])
-    latest = rows[-1] if rows else None
+    rows = df.tail(limit).to_dict(orient="records")
+    page_rows = build_enriched_atm_rows(df.iloc[page_start:page_end].copy())
+    latest_rows = build_enriched_atm_rows(df.tail(1).copy())
+    latest = latest_rows[-1] if latest_rows else (rows[-1] if rows else None)
     return jsonify({
         "ok": True,
         "rows": rows,
@@ -2856,6 +2901,7 @@ if __name__ == "__main__":
     restore_open_position_from_trades()
     prefetch_nifty_history()
     prefetch_intraday_spot_history()
+    prefetch_dhan_option_master()
     start_dhan_token_renewer()
     start_daily_reset_scheduler()
     start_dhan_data_collector()
