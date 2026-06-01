@@ -1,16 +1,11 @@
 $ErrorActionPreference = "Stop"
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$startScript = Join-Path $scriptDir "start_nifty_server.ps1"
-$stopScript = Join-Path $scriptDir "stop_nifty_server.ps1"
-$powershellExe = Join-Path $env:WINDIR "System32\WindowsPowerShell\v1.0\powershell.exe"
+$startScript = Join-Path $scriptDir "start_nifty_server.cmd"
+$stopScript = Join-Path $scriptDir "stop_nifty_server.cmd"
 
 $startTaskName = "NiftyBot-Start-Weekdays-0800"
 $stopTaskName = "NiftyBot-Stop-Weekdays-1600"
-
-if (-not (Test-Path $powershellExe)) {
-    throw "PowerShell executable not found at $powershellExe"
-}
 
 if (-not (Test-Path $startScript)) {
     throw "Start script not found at $startScript"
@@ -20,28 +15,54 @@ if (-not (Test-Path $stopScript)) {
     throw "Stop script not found at $stopScript"
 }
 
-$startAction = New-ScheduledTaskAction -Execute $powershellExe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$startScript`""
-$stopAction = New-ScheduledTaskAction -Execute $powershellExe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$stopScript`""
+function Register-WeeklyTask {
+    param(
+        [string]$TaskName,
+        [string]$TaskScript,
+        [string]$StartTime,
+        [string]$Description
+    )
 
-$startTrigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At 8:00AM
-$stopTrigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At 4:00PM
+    $service = New-Object -ComObject "Schedule.Service"
+    $service.Connect()
+    $rootFolder = $service.GetFolder("\")
+    $taskDefinition = $service.NewTask(0)
 
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
+    $taskDefinition.RegistrationInfo.Description = $Description
+    $taskDefinition.Settings.Enabled = $true
+    $taskDefinition.Settings.StartWhenAvailable = $true
+    $taskDefinition.Settings.AllowDemandStart = $true
 
-Register-ScheduledTask `
+    # TASK_LOGON_INTERACTIVE_TOKEN keeps this as a per-user task without storing a password.
+    $taskDefinition.Principal.LogonType = 3
+
+    $timeOfDay = [datetime]::ParseExact($StartTime, "HH:mm", $null)
+    $startBoundary = Get-Date -Hour $timeOfDay.Hour -Minute $timeOfDay.Minute -Second 0
+
+    $trigger = $taskDefinition.Triggers.Create(3)
+    $trigger.StartBoundary = $startBoundary.ToString("yyyy-MM-dd'T'HH:mm:ss")
+    $trigger.DaysOfWeek = 62
+    $trigger.WeeksInterval = 1
+    $trigger.Enabled = $true
+
+    $action = $taskDefinition.Actions.Create(0)
+    $action.Path = $TaskScript
+    $action.WorkingDirectory = $scriptDir
+
+    # TASK_CREATE_OR_UPDATE = 6
+    $rootFolder.RegisterTaskDefinition($TaskName, $taskDefinition, 6, $null, $null, 3, $null) | Out-Null
+}
+
+Register-WeeklyTask `
     -TaskName $startTaskName `
-    -Action $startAction `
-    -Trigger $startTrigger `
-    -Settings $settings `
-    -Description "Start Nifty bot server on weekdays at 8:00 AM" `
-    -Force | Out-Null
+    -TaskScript $startScript `
+    -StartTime "08:00" `
+    -Description "Start Nifty bot server on weekdays at 8:00 AM"
 
-Register-ScheduledTask `
+Register-WeeklyTask `
     -TaskName $stopTaskName `
-    -Action $stopAction `
-    -Trigger $stopTrigger `
-    -Settings $settings `
-    -Description "Stop Nifty bot server on weekdays at 4:00 PM" `
-    -Force | Out-Null
+    -TaskScript $stopScript `
+    -StartTime "16:00" `
+    -Description "Stop Nifty bot server on weekdays at 4:00 PM"
 
 Write-Output "Registered weekday server start/stop tasks for 8:00 AM and 4:00 PM."

@@ -6,7 +6,12 @@ $startScript = Join-Path $scriptDir "start_nifty_server.ps1"
 $startPaperScript = Join-Path $scriptDir "start_paper_trading.ps1"
 $stopPaperScript = Join-Path $scriptDir "stop_paper_trading.ps1"
 $stopScript = Join-Path $scriptDir "stop_nifty_server.ps1"
-$powershellExe = Join-Path $env:WINDIR "System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+$windowsDir = if ($env:WINDIR) { $env:WINDIR } else { $env:SystemRoot }
+if (-not $windowsDir) {
+    $windowsDir = "C:\\Windows"
+}
+
+$powershellExe = Join-Path $windowsDir "System32\\WindowsPowerShell\\v1.0\\powershell.exe"
 
 $renewAmTaskName = "NiftyBot-RenewToken-Weekdays-0755"
 $startTaskName = "NiftyBot-Start-Weekdays-0800"

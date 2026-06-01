@@ -34,6 +34,7 @@ body { background: var(--bg); color: var(--text); font-family: -apple-system, Bl
 .app { display: grid; grid-template-rows: 56px 1fr; height: 100vh; }
 .topbar { background: var(--bg2); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 20px; gap: 16px; position: sticky; top: 0; z-index: 100; }
 .topbar-logo { font-size: 15px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 8px; }
+.topbar-logo-img { width: 42px; height: 42px; object-fit: contain; border-radius: 50%; display: block; }
 .topbar-logo span { color: var(--green); }
 .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .status-pill { display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 20px; font-size: 12px; background: var(--bg3); border: 1px solid var(--border); }
@@ -144,6 +145,23 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
 .mini-stat-label { font-size: 11px; color: var(--text2); margin-bottom: 6px; }
 .mini-stat-value { font-size: 18px; font-weight: 600; color: var(--text); }
 
+/* ── Trading journal ── */
+.journal-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; flex-wrap:wrap; }
+.journal-nav { display:flex; align-items:center; gap:8px; }
+.journal-summary { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:14px; }
+.journal-calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; }
+.journal-weekday { font-size:10px; color:var(--text3); text-align:center; padding:4px 0; }
+.journal-day { min-height:92px; background:var(--bg3); border:1px solid rgba(255,255,255,0.05); border-radius:6px; padding:9px 10px; display:flex; flex-direction:column; justify-content:space-between; }
+.journal-day.empty { background:transparent; border-color:transparent; }
+.journal-day.win { background:rgba(20,158,146,0.92); border-color:rgba(46,232,211,0.22); }
+.journal-day.loss { background:rgba(210,45,78,0.92); border-color:rgba(255,107,135,0.25); }
+.journal-day.flat { background:rgba(33,38,45,0.9); }
+.journal-date { font-size:11px; color:rgba(255,255,255,0.7); text-align:right; }
+.journal-pnl { font-size:13px; font-weight:700; color:#fff; font-variant-numeric:tabular-nums; }
+.journal-detail { font-size:11px; color:rgba(255,255,255,0.82); line-height:1.45; }
+.journal-recent { margin-top:14px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.journal-trade { background:var(--bg3); border:1px solid var(--border); border-radius:6px; padding:8px 10px; font-size:12px; display:flex; justify-content:space-between; gap:10px; }
+
 /* ── Nifty ticker ── */
 .nifty-ticker { display: flex; align-items: baseline; gap: 10px; padding: 12px 16px; background: var(--bg3); border-radius: var(--radius); border: 1px solid var(--border); margin-bottom: 14px; }
 .nifty-label { font-size: 12px; color: var(--text2); }
@@ -168,7 +186,10 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
 
   <!-- Top bar -->
   <div class="topbar">
-    <div class="topbar-logo">⚡ Nifty<span>Bot</span></div>
+    <div class="topbar-logo">
+      <img class="topbar-logo-img" src="/static/images/algo-trading-bot-logo.png" alt="Algo Trading Bot logo">
+      Nifty<span>Bot</span>
+    </div>
     <div class="topbar-right">
       <div class="nifty-ticker" style="padding:5px 12px;margin:0">
         <span class="nifty-label">NIFTY</span>
@@ -408,7 +429,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           <table class="trade-table">
             <thead><tr>
               <th>Time</th><th>Action</th><th>Type</th><th>Strike</th>
-              <th>Entry</th><th>Exit</th><th>Qty</th><th>P&L</th><th>Reason</th>
+              <th>Entry</th><th>Exit</th><th>Lots / Qty</th><th>P&L</th><th>Reason</th>
             </tr></thead>
             <tbody id="paper-trades-body"><tr><td colspan="9" style="text-align:center;color:var(--text2);padding:20px">Start the bot to begin paper trading</td></tr></tbody>
           </table>
@@ -427,10 +448,10 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
               <div style="font-size:11px;color:var(--text2);margin-top:6px">Oversold &lt; 30 | Overbought &gt; 70</div>
             </div>
             <div class="signal-card">
-              <div class="signal-name">EMA Crossover (9 / 21)</div>
+              <div class="signal-name">EMA Crossover (5 / 39)</div>
               <div style="display:flex;gap:12px;margin-top:4px">
-                <div><div style="font-size:10px;color:var(--text2)">Fast (9)</div><div class="signal-val" id="s-ma-fast" style="font-size:16px">—</div></div>
-                <div><div style="font-size:10px;color:var(--text2)">Slow (21)</div><div class="signal-val" id="s-ma-slow" style="font-size:16px">—</div></div>
+                <div><div style="font-size:10px;color:var(--text2)">Fast (5)</div><div class="signal-val" id="s-ma-fast" style="font-size:16px">—</div></div>
+                <div><div style="font-size:10px;color:var(--text2)">Slow (39)</div><div class="signal-val" id="s-ma-slow" style="font-size:16px">—</div></div>
               </div>
               <div style="margin-top:8px"><span class="signal-badge" id="s-ma-sig">Neutral</span></div>
             </div>
@@ -463,7 +484,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           <div class="card-title">Backtest Parameters</div>
           <div class="form-row col4">
             <div class="form-group"><label>From date</label><input type="date" id="bt-from" value="2026-04-20"></div>
-            <div class="form-group"><label>To date</label><input type="date" id="bt-to" value="2024-12-31"></div>
+            <div class="form-group"><label>To date</label><input type="date" id="bt-to" value="2026-04-20"></div>
             <div class="form-group"><label>Capital ₹</label><input type="number" id="bt-cap" value="100000"></div>
             <div class="form-group"><label>Brokerage/trade ₹</label><input type="number" id="bt-brok" value="20"></div>
           </div>
@@ -509,14 +530,35 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
 
       <div id="panel-data" class="panel">
         <div class="card">
-          <div class="card-title">Stored ATM 5-Minute Data</div>
+          <div class="journal-head">
+            <div>
+              <div class="card-title" style="margin-bottom:4px">Trading Journal</div>
+              <div style="font-size:12px;color:var(--text2)" id="journal-subtitle">Daily P&L loaded from CSV journal</div>
+            </div>
+            <div class="journal-nav">
+              <button onclick="changeJournalMonth(-1)">Previous</button>
+              <input type="month" id="journal-month" onchange="loadJournal()" style="width:150px">
+              <button onclick="changeJournalMonth(1)">Next</button>
+            </div>
+          </div>
+          <div class="journal-summary">
+            <div class="mini-stat"><div class="mini-stat-label">Month P&L</div><div class="mini-stat-value" id="journal-pnl">--</div></div>
+            <div class="mini-stat"><div class="mini-stat-label">Closed trades</div><div class="mini-stat-value" id="journal-trades">--</div></div>
+            <div class="mini-stat"><div class="mini-stat-label">Win rate</div><div class="mini-stat-value" id="journal-win-rate">--</div></div>
+            <div class="mini-stat"><div class="mini-stat-label">Scalp / normal logs</div><div class="mini-stat-value" id="journal-log-mix">--</div></div>
+          </div>
+          <div class="journal-calendar" id="journal-calendar"></div>
+          <div class="journal-recent" id="journal-recent"></div>
+        </div>
+
+        <div class="card">
+            <div class="card-title">Stored ATM 3-Minute Data</div>
           <div class="mini-stats">
             <div class="mini-stat"><div class="mini-stat-label">Rows loaded</div><div class="mini-stat-value" id="atm-row-count">â€”</div></div>
             <div class="mini-stat"><div class="mini-stat-label">Latest close</div><div class="mini-stat-value" id="atm-last-close">â€”</div></div>
             <div class="mini-stat"><div class="mini-stat-label">Latest ATM strike</div><div class="mini-stat-value" id="atm-last-strike">â€”</div></div>
             <div class="mini-stat"><div class="mini-stat-label">Source file</div><div class="mini-stat-value" id="atm-source-file" style="font-size:12px">â€”</div></div>
           </div>
-          <div class="candle-wrap" id="atm-candle-chart"></div>
           <div style="margin-top:10px;font-size:12px;color:var(--text2)" id="atm-meta">Waiting for stored data...</div>
         </div>
 
@@ -541,7 +583,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
         <div class="card">
           <div class="card-title">All Trades</div>
           <table class="trade-table">
-            <thead><tr><th>Time</th><th>Action</th><th>Type</th><th>Strike</th><th>Entry</th><th>Exit</th><th>Qty</th><th>P&L</th><th>Reason</th></tr></thead>
+            <thead><tr><th>Time</th><th>Action</th><th>Type</th><th>Strike</th><th>Entry</th><th>Exit</th><th>Lots / Qty</th><th>P&L</th><th>Reason</th></tr></thead>
             <tbody id="all-trades-body"><tr><td colspan="9" style="text-align:center;color:var(--text2);padding:20px">No trades yet</td></tr></tbody>
           </table>
         </div>
@@ -551,7 +593,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
       <div id="panel-strategy" class="panel">
         <div class="card">
           <div class="card-title">Instrument</div>
-          <div class="form-row col3">
+          <div class="form-row col4">
             <div class="form-group"><label>Underlying</label>
               <select id="cfg-underlying"><option>NIFTY 50</option><option>BANKNIFTY</option><option>FINNIFTY</option></select>
             </div>
@@ -560,6 +602,9 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
             </div>
             <div class="form-group"><label>Strike type</label>
               <select id="cfg-strike"><option value="ATM">ATM</option><option value="1OTM">1 OTM</option><option value="2OTM">2 OTM</option><option value="1ITM">1 ITM</option></select>
+            </div>
+            <div class="form-group"><label>Candle interval</label>
+              <select id="cfg-candle"><option value="3">3 min</option><option value="5">5 min</option></select>
             </div>
           </div>
           <div class="form-group" style="margin-bottom:12px"><label>Option type trigger</label>
@@ -577,6 +622,11 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           <div class="range-row"><label>Target %</label><input type="range" min="1" max="100" step="1" id="cfg-tp" value="24" oninput="document.getElementById('v-tp').textContent=this.value+'%'"><span class="range-val" id="v-tp">24%</span></div>
           <div class="range-row"><label>Trailing SL %</label><input type="range" min="0" max="20" step="1" id="cfg-tsl" value="5" oninput="document.getElementById('v-tsl').textContent=this.value+'%'"><span class="range-val" id="v-tsl">5%</span></div>
           <div class="range-row"><label>Max daily loss %</label><input type="range" min="5" max="25" step="5" id="cfg-mdl" value="10" oninput="document.getElementById('v-mdl').textContent=this.value+'%'"><span class="range-val" id="v-mdl">10%</span></div>
+          <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
+            <div class="range-row"><label>Scalp SL %</label><input type="range" min="1" max="5" step="0.5" id="cfg-scalp-sl" value="2" oninput="document.getElementById('v-scalp-sl').textContent=parseFloat(this.value).toFixed(1)+'%'"><span class="range-val" id="v-scalp-sl">2.0%</span></div>
+            <div class="range-row"><label>Scalp Target %</label><input type="range" min="5" max="10" step="0.5" id="cfg-scalp-tp" value="7" oninput="document.getElementById('v-scalp-tp').textContent=parseFloat(this.value).toFixed(1)+'%'"><span class="range-val" id="v-scalp-tp">7.0%</span></div>
+            <div class="range-row"><label>Breakeven after %</label><input type="range" min="1" max="5" step="0.5" id="cfg-scalp-be" value="3" oninput="document.getElementById('v-scalp-be').textContent=parseFloat(this.value).toFixed(1)+'%'"><span class="range-val" id="v-scalp-be">3.0%</span></div>
+          </div>
         </div>
 
         <div class="card">
@@ -595,8 +645,8 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
             </div>
             <div>
               <div style="font-size:12px;font-weight:500;margin-bottom:10px">Moving Average</div>
-              <div class="range-row" style="margin-bottom:4px"><label style="min-width:50px;font-size:12px">Fast EMA</label><input type="range" min="3" max="20" step="1" id="cfg-ma-fast" value="9" oninput="document.getElementById('v-ma-fast').textContent=this.value"><span class="range-val" id="v-ma-fast">9</span></div>
-              <div class="range-row" style="margin-bottom:6px"><label style="min-width:50px;font-size:12px">Slow EMA</label><input type="range" min="15" max="50" step="1" id="cfg-ma-slow" value="21" oninput="document.getElementById('v-ma-slow').textContent=this.value"><span class="range-val" id="v-ma-slow">21</span></div>
+              <div class="range-row" style="margin-bottom:4px"><label style="min-width:50px;font-size:12px">Fast EMA</label><input type="range" min="3" max="20" step="1" id="cfg-ma-fast" value="5" oninput="document.getElementById('v-ma-fast').textContent=this.value"><span class="range-val" id="v-ma-fast">5</span></div>
+              <div class="range-row" style="margin-bottom:6px"><label style="min-width:50px;font-size:12px">Slow EMA</label><input type="range" min="15" max="50" step="1" id="cfg-ma-slow" value="39" oninput="document.getElementById('v-ma-slow').textContent=this.value"><span class="range-val" id="v-ma-slow">39</span></div>
               <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="cfg-use-ma" checked> Enable</label>
             </div>
             <div>
@@ -617,21 +667,24 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
             <label style="font-size:12px;color:var(--text2);margin-bottom:6px;display:block">Strategy mode</label>
             <div class="toggle-group" style="max-width:320px">
-              <button class="toggle-btn active" id="tog-strategy-classic" onclick="setStrategyMode('classic')">Classic</button>
+              <button class="toggle-btn active" id="tog-strategy-ema_5_39" onclick="setStrategyMode('ema_5_39')">EMA</button>
+              <button class="toggle-btn" id="tog-strategy-scalp_5s" onclick="setStrategyMode('scalp_5s')">5s Scalp</button>
+              <button class="toggle-btn" id="tog-strategy-classic" onclick="setStrategyMode('classic')">Classic</button>
               <button class="toggle-btn" id="tog-strategy-pullback" onclick="setStrategyMode('pullback')">Pullback</button>
             </div>
+            <div style="font-size:12px;color:var(--text2);margin-top:8px">5s Scalp uses fast live ticks for momentum bursts; use 5-10% target and tight stop settings.</div>
+            <div class="range-row" style="margin-top:10px;max-width:460px"><label>Scalp momentum points</label><input type="range" min="5" max="30" step="1" id="cfg-scalp-momentum" value="12" oninput="document.getElementById('v-scalp-momentum').textContent=this.value"><span class="range-val" id="v-scalp-momentum">12</span></div>
+            <div class="range-row" style="max-width:460px"><label>Continuous min trend</label><input type="range" min="0" max="5" step="0.5" id="cfg-scalp-min-trend" value="0.5" oninput="document.getElementById('v-scalp-min-trend').textContent=parseFloat(this.value).toFixed(1)"><span class="range-val" id="v-scalp-min-trend">0.5</span></div>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-top:8px"><input type="checkbox" id="cfg-scalp-continuous" checked> Continuous 5s micro-trend entries</label>
           </div>
         </div>
 
         <div class="card">
           <div class="card-title">Entry / Exit Timing</div>
-          <div class="form-row col4">
+          <div class="form-row col3">
             <div class="form-group"><label>Entry window start</label><input type="time" id="cfg-entry-start" value="09:35"></div>
             <div class="form-group"><label>Entry window end</label><input type="time" id="cfg-entry-end" value="14:30"></div>
             <div class="form-group"><label>Force exit time</label><input type="time" id="cfg-force-exit" value="15:15"></div>
-            <div class="form-group"><label>Candle interval (min)</label>
-              <select id="cfg-candle"><option>1</option><option selected>5</option><option>15</option><option>60</option></select>
-            </div>
           </div>
           <div style="background:var(--amber-bg);border:1px solid rgba(210,153,34,0.3);border-radius:var(--radius);padding:10px 14px;font-size:12px;color:var(--amber)">
             ⚠ <strong>Expiry rule:</strong> On every <strong>Tuesday</strong> (NIFTY weekly expiry), no new trades will be placed after <strong>3:00 PM</strong>. All open positions will be force-closed regardless of the force-exit time above.
@@ -711,6 +764,7 @@ let entryStrategyMode = 'classic';
 let atmChart, atmCandleSeries;
 let atmDataPage = 1;
 const atmPageSize = 20;
+let journalMonth = new Date().toISOString().slice(0, 7);
 let backtestTradePage = 1;
 const backtestTradePageSize = 100;
 let backtestTrades = [];
@@ -724,7 +778,7 @@ function switchPanel(id) {
   document.getElementById('panel-' + id).classList.add('active');
   event.currentTarget.classList.add('active');
   if (id === 'dhan') loadBotCodeDisplay();
-  if (id === 'data') loadAtmData();
+  if (id === 'data') { loadJournal(); loadAtmData(); }
 }
 
 // ── Charts ──
@@ -930,7 +984,7 @@ async function pollState() {
 }
 async function pollTrades() {
   try {
-    const res = await fetch(API + '/api/trades?limit=50');
+    const res = await fetch(API + `/api/trades?limit=50&strategy=${encodeURIComponent(entryStrategyMode)}`);
     const trades = await res.json();
     renderAllTrades(trades);
     renderPaperTrades(trades.slice(0, 15));
@@ -973,6 +1027,78 @@ async function pollDhanConnection() {
   } catch(e) {}
   return { ok: false, msg: 'Connection check failed' };
 }
+
+function formatJournalMoney(value) {
+  const n = Number(value || 0);
+  const sign = n > 0 ? '+' : n < 0 ? '-' : '';
+  return `${sign}₹${Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+}
+
+async function loadJournal() {
+  const monthInput = document.getElementById('journal-month');
+  if (monthInput && monthInput.value) journalMonth = monthInput.value;
+  if (monthInput && !monthInput.value) monthInput.value = journalMonth;
+  try {
+    const res = await fetch(API + `/api/journal?month=${encodeURIComponent(journalMonth)}`);
+    const data = await res.json();
+    if (!data.ok) return;
+    journalMonth = data.month;
+    if (monthInput) monthInput.value = journalMonth;
+    const summary = data.summary || {};
+    const pnl = Number(summary.pnl || 0);
+    const pnlEl = document.getElementById('journal-pnl');
+    pnlEl.textContent = formatJournalMoney(pnl);
+    pnlEl.className = 'mini-stat-value ' + pnlClass(pnl);
+    document.getElementById('journal-trades').textContent = summary.exits || 0;
+    document.getElementById('journal-win-rate').textContent = `${summary.win_rate || 0}%`;
+    const scalpDays = (data.days || []).reduce((sum, d) => sum + Number(d.scalp_5s || 0), 0);
+    const normalDays = (data.days || []).reduce((sum, d) => sum + Number(d.normal || 0), 0);
+    document.getElementById('journal-log-mix').textContent = `${scalpDays} / ${normalDays}`;
+    document.getElementById('journal-subtitle').textContent = `${data.month_label} journal from CSV`;
+
+    const weekdays = ['MON','TUE','WED','THU','FRI','SAT','SUN'];
+    const calendar = document.getElementById('journal-calendar');
+    const blanks = Array.from({ length: data.start_weekday || 0 }, () => '<div class="journal-day empty"></div>').join('');
+    const weekdayRow = weekdays.map(d => `<div class="journal-weekday">${d}</div>`).join('');
+    const days = (data.days || []).map(d => {
+      const dayPnl = Number(d.pnl || 0);
+      const cls = dayPnl > 0 ? 'win' : dayPnl < 0 ? 'loss' : 'flat';
+      const trades = Number(d.closed_trades || d.exits || 0);
+      return `<div class="journal-day ${cls}">
+        <div class="journal-date">${d.day}</div>
+        <div>
+          <div class="journal-pnl">${trades ? formatJournalMoney(dayPnl) : '--'}</div>
+          <div class="journal-detail">${trades} trades<br>${d.wins || 0}W / ${d.losses || 0}L</div>
+        </div>
+      </div>`;
+    }).join('');
+    calendar.innerHTML = weekdayRow + blanks + days;
+
+    const recent = document.getElementById('journal-recent');
+    const recentTrades = data.recent_trades || [];
+    recent.innerHTML = recentTrades.slice(0, 6).map(t => {
+      const pnlText = String(t.type).toUpperCase() === 'EXIT' ? formatJournalMoney(t.pnl) : 'Entry';
+      const dt = new Date(t.timestamp).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+      const source = t.journal_source === 'scalp_5s' ? '5s' : (t.timeframe || '3/5m');
+      return `<div class="journal-trade">
+        <span>${dt} · ${source} · ${t.option_type || '--'} ${t.strike || ''}</span>
+        <span class="${pnlClass(Number(t.pnl || 0))}">${pnlText}</span>
+      </div>`;
+    }).join('') || '<div style="font-size:12px;color:var(--text2)">No trades in this month yet</div>';
+  } catch(e) {
+    document.getElementById('journal-subtitle').textContent = `Journal unavailable: ${e?.message || e}`;
+  }
+}
+
+function changeJournalMonth(delta) {
+  const [year, month] = journalMonth.split('-').map(Number);
+  const dt = new Date(year, month - 1 + delta, 1);
+  journalMonth = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+  const input = document.getElementById('journal-month');
+  if (input) input.value = journalMonth;
+  loadJournal();
+}
+
 async function loadAtmData() {
   try {
     const res = await fetch(API + '/api/data/atm?limit=100');
@@ -1134,7 +1260,7 @@ function updateDashboard(s) {
   updateSigBadge('dash-pb-sig', sig.pullback?.signal);
   const dc = document.getElementById('dash-combined');
   const decisionSignal = sig.selected ?? sig.combined;
-  const decisionSource = sig.selected_source === 'pullback' ? 'Pullback' : 'Classic';
+  const decisionSource = sig.selected_source === 'ema_5_39' ? 'EMA' : sig.selected_source === 'scalp_5s' ? '5s Scalp' : sig.selected_source === 'pullback' ? 'Pullback' : 'Classic';
   dc.textContent = `${sigLabel(decisionSignal, 'combined')} (${decisionSource})`;
   dc.style.color = decisionSignal === 'bullish' ? '#3fb950' : decisionSignal === 'bearish' ? '#f85149' : '#8b949e';
 
@@ -1216,7 +1342,7 @@ function updatePaperPanel(s) {
       </div>
       <div class="pos-row"><span class="pos-key">Entry price</span><span class="pos-val">₹${p.entry_price}</span></div>
       <div class="pos-row"><span class="pos-key">Current price</span><span class="pos-val">₹${(p.current_price || p.entry_price).toFixed(2)}</span></div>
-      <div class="pos-row"><span class="pos-key">Qty</span><span class="pos-val">${p.qty}</span></div>
+      <div class="pos-row"><span class="pos-key">Lots / Qty</span><span class="pos-val">${formatLotsQty(p)}</span></div>
       <div class="pos-row"><span class="pos-key">P&L source</span><span class="pos-val">${pnlSource}${refreshedAt ? ' @ ' + refreshedAt : ''}</span></div>
       <div class="pos-row" style="border:none"><span class="pos-key">Unrealized P&L</span><span class="pos-val ${pnlClass(unreal)}">${fmtRs(unreal)}</span></div>
     </div>`;
@@ -1243,14 +1369,32 @@ function updateSignalPanel(s) {
 
   const sc = document.getElementById('s-combined');
   const decisionSignal = sig.selected ?? sig.combined;
+  const decisionSource = sig.selected_source === 'ema_5_39' ? 'EMA' : sig.selected_source === 'scalp_5s' ? '5s Scalp' : sig.selected_source === 'pullback' ? 'Pullback' : 'Classic';
   sc.textContent = sigLabel(decisionSignal, 'combined');
   sc.style.color = decisionSignal === 'bullish' ? '#3fb950' : decisionSignal === 'bearish' ? '#f85149' : '#8b949e';
+  const emaStrategy = sig.ema_5_39 || {};
+  const scalpStrategy = sig.scalp_5s || {};
+  const info = document.getElementById('s-logic-info');
+  if (info) {
+    info.textContent = decisionSource === '5s Scalp'
+      ? `${decisionSource}: ${scalpStrategy.reason || 'waiting for live ticks'}`
+      : decisionSource === 'EMA'
+      ? `${decisionSource}: ${emaStrategy.reason || 'waiting for 3-minute candles'}`
+      : `Logic: ${sig.strategy_mode || 'classic'}`;
+  }
 }
 
 function reasonColor(reason) {
   if (reason && reason.includes('Target hit')) return '#3fb950';  // green
   if (reason && reason.includes('Stop loss')) return '#f85149';  // red
   return '#8b949e';  // default gray
+}
+
+function formatLotsQty(t) {
+  const qty = Number(t.qty || 0);
+  const lotSize = Number(t.lot_size || 65);
+  const lots = Number(t.lots || (lotSize > 0 ? Math.floor(qty / lotSize) : 0));
+  return `${lots} lot${lots === 1 ? '' : 's'} / ${qty} qty`;
 }
 
 function renderPaperTrades(trades) {
@@ -1265,7 +1409,7 @@ function renderPaperTrades(trades) {
       <td>${t.strike}</td>
       <td>₹${t.entry_price}</td>
       <td>${t.exit_price != null ? '₹' + t.exit_price : '—'}</td>
-      <td>${t.qty}</td>
+      <td>${formatLotsQty(t)}</td>
       <td class="${pnlClass(t.pnl)}">${t.type === 'EXIT' ? fmtRs(t.pnl) : '—'}</td>
       <td style="color:${reasonColor(t.reason)};font-size:11px">${t.reason}</td>
     </tr>`;
@@ -1284,7 +1428,7 @@ function renderAllTrades(trades) {
       <td>${t.strike}</td>
       <td>₹${t.entry_price}</td>
       <td>${t.exit_price != null ? '₹' + t.exit_price : '—'}</td>
-      <td>${t.qty}</td>
+      <td>${formatLotsQty(t)}</td>
       <td class="${pnlClass(t.pnl)}">${t.type === 'EXIT' ? fmtRs(t.pnl) : '—'}</td>
       <td style="color:${reasonColor(t.reason)};font-size:11px">${t.reason}</td>
     </tr>`;
@@ -1328,7 +1472,7 @@ async function stopBot() {
   await pollTrades();
 }
 async function resetBot() {
-  if (!confirm('Reset all paper trading P&L and trades?')) return;
+  if (!confirm('Reset bot state and paper P&L? Trade log will be kept.')) return;
   await fetch(API + '/api/bot/reset', { method: 'POST' });
   paperPnlHistory = [0];
   updatePaperChart(0);
@@ -1347,7 +1491,7 @@ function setSigLogic(v) {
 }
 function setStrategyMode(v) {
   entryStrategyMode = v;
-  ['classic','pullback'].forEach(x => document.getElementById('tog-strategy-' + x)?.classList.toggle('active', x === v));
+  ['ema_5_39','scalp_5s','classic','pullback'].forEach(x => document.getElementById('tog-strategy-' + x)?.classList.toggle('active', x === v));
 }
 async function loadConfig() {
   const res = await fetch(API + '/api/config');
@@ -1363,6 +1507,12 @@ async function loadConfig() {
   document.getElementById('v-tsl').textContent = `${document.getElementById('cfg-tsl').value}%`;
   document.getElementById('cfg-mdl').value = cfg.max_daily_loss_pct ?? 10;
   document.getElementById('v-mdl').textContent = `${document.getElementById('cfg-mdl').value}%`;
+  document.getElementById('cfg-scalp-sl').value = cfg.scalp_stop_loss_pct ?? 2;
+  document.getElementById('v-scalp-sl').textContent = `${parseFloat(document.getElementById('cfg-scalp-sl').value).toFixed(1)}%`;
+  document.getElementById('cfg-scalp-tp').value = cfg.scalp_take_profit_pct ?? 7;
+  document.getElementById('v-scalp-tp').textContent = `${parseFloat(document.getElementById('cfg-scalp-tp').value).toFixed(1)}%`;
+  document.getElementById('cfg-scalp-be').value = cfg.scalp_breakeven_pct ?? 3;
+  document.getElementById('v-scalp-be').textContent = `${parseFloat(document.getElementById('cfg-scalp-be').value).toFixed(1)}%`;
   document.getElementById('cfg-bo').value = cfg.breakout_bars ?? 20;
   document.getElementById('v-bo').textContent = document.getElementById('cfg-bo').value;
   document.getElementById('cfg-pb-lookback').value = cfg.pullback_lookback_bars ?? 6;
@@ -1373,20 +1523,25 @@ async function loadConfig() {
   document.getElementById('v-rsi-ob').textContent = document.getElementById('cfg-rsi-ob').value;
   document.getElementById('cfg-rsi-os').value = cfg.rsi_oversold ?? 30;
   document.getElementById('v-rsi-os').textContent = document.getElementById('cfg-rsi-os').value;
-  document.getElementById('cfg-ma-fast').value = cfg.ma_fast ?? 9;
+  document.getElementById('cfg-ma-fast').value = cfg.ma_fast ?? 5;
   document.getElementById('v-ma-fast').textContent = document.getElementById('cfg-ma-fast').value;
-  document.getElementById('cfg-ma-slow').value = cfg.ma_slow ?? 21;
+  document.getElementById('cfg-ma-slow').value = cfg.ma_slow ?? 39;
   document.getElementById('v-ma-slow').textContent = document.getElementById('cfg-ma-slow').value;
+  document.getElementById('cfg-scalp-momentum').value = cfg.scalp_momentum_points ?? 12;
+  document.getElementById('v-scalp-momentum').textContent = document.getElementById('cfg-scalp-momentum').value;
+  document.getElementById('cfg-scalp-min-trend').value = cfg.scalp_min_trend_points ?? 0.5;
+  document.getElementById('v-scalp-min-trend').textContent = parseFloat(document.getElementById('cfg-scalp-min-trend').value).toFixed(1);
+  document.getElementById('cfg-scalp-continuous').checked = cfg.scalp_continuous_mode ?? true;
   document.getElementById('cfg-use-bo').checked = cfg.use_breakout ?? true;
   document.getElementById('cfg-use-rsi').checked = cfg.use_rsi ?? true;
   document.getElementById('cfg-use-ma').checked = cfg.use_ma ?? true;
   document.getElementById('cfg-entry-start').value = cfg.entry_start || '09:35';
   document.getElementById('cfg-entry-end').value = cfg.entry_end || '14:30';
   document.getElementById('cfg-force-exit').value = cfg.force_exit || '15:15';
-  document.getElementById('cfg-candle').value = cfg.candle_interval ?? 5;
+  document.getElementById('cfg-candle').value = cfg.candle_interval ?? 3;
   setOptType(cfg.option_type || 'AUTO');
   setSigLogic(cfg.signal_logic || '2of3');
-  setStrategyMode(cfg.strategy_mode || 'classic');
+  setStrategyMode(cfg.strategy_mode || 'ema_5_39');
 }
 async function saveConfig() {
   const cfg = {
@@ -1398,6 +1553,10 @@ async function saveConfig() {
     tp_pct: parseInt(document.getElementById('cfg-tp').value),
     trailing_sl_pct: parseFloat(document.getElementById('cfg-tsl').value),
     max_daily_loss_pct: parseInt(document.getElementById('cfg-mdl').value),
+    scalp_stop_loss_pct: parseFloat(document.getElementById('cfg-scalp-sl').value),
+    scalp_take_profit_pct: parseFloat(document.getElementById('cfg-scalp-tp').value),
+    scalp_trailing_sl_pct: 1,
+    scalp_breakeven_pct: parseFloat(document.getElementById('cfg-scalp-be').value),
     breakout_bars: parseInt(document.getElementById('cfg-bo').value),
     pullback_lookback_bars: parseInt(document.getElementById('cfg-pb-lookback').value),
     pullback_ema_buffer_pct: parseFloat(document.getElementById('cfg-pb-buffer').value),
@@ -1405,6 +1564,11 @@ async function saveConfig() {
     rsi_oversold: parseInt(document.getElementById('cfg-rsi-os').value),
     ma_fast: parseInt(document.getElementById('cfg-ma-fast').value),
     ma_slow: parseInt(document.getElementById('cfg-ma-slow').value),
+    scalp_lookback_ticks: 6,
+    scalp_confirm_ticks: 3,
+    scalp_continuous_mode: document.getElementById('cfg-scalp-continuous').checked,
+    scalp_min_trend_points: parseFloat(document.getElementById('cfg-scalp-min-trend').value),
+    scalp_momentum_points: parseFloat(document.getElementById('cfg-scalp-momentum').value),
     use_breakout: document.getElementById('cfg-use-bo').checked,
     use_rsi: document.getElementById('cfg-use-rsi').checked,
     use_ma: document.getElementById('cfg-use-ma').checked,
@@ -1450,7 +1614,34 @@ async function runBacktest() {
     capital: parseInt(document.getElementById('bt-cap').value),
     brokerage: parseInt(document.getElementById('bt-brok').value),
     from_date: document.getElementById('bt-from').value,
-    to_date: document.getElementById('bt-to').value
+    to_date: document.getElementById('bt-to').value,
+    strike_type: document.getElementById('cfg-strike').value,
+    candle_interval: parseInt(document.getElementById('cfg-candle').value),
+    strategy_mode: entryStrategyMode,
+    signal_logic: sigLogic,
+    sl_pct: parseInt(document.getElementById('cfg-sl').value),
+    tp_pct: parseInt(document.getElementById('cfg-tp').value),
+    trailing_sl_pct: parseFloat(document.getElementById('cfg-tsl').value),
+    max_daily_loss_pct: parseInt(document.getElementById('cfg-mdl').value),
+    scalp_stop_loss_pct: parseFloat(document.getElementById('cfg-scalp-sl').value),
+    scalp_take_profit_pct: parseFloat(document.getElementById('cfg-scalp-tp').value),
+    scalp_trailing_sl_pct: 1,
+    scalp_breakeven_pct: parseFloat(document.getElementById('cfg-scalp-be').value),
+    ma_fast: parseInt(document.getElementById('cfg-ma-fast').value),
+    ma_slow: parseInt(document.getElementById('cfg-ma-slow').value),
+    scalp_lookback_ticks: 6,
+    scalp_confirm_ticks: 3,
+    scalp_continuous_mode: document.getElementById('cfg-scalp-continuous').checked,
+    scalp_min_trend_points: parseFloat(document.getElementById('cfg-scalp-min-trend').value),
+    scalp_momentum_points: parseFloat(document.getElementById('cfg-scalp-momentum').value),
+    breakout_bars: parseInt(document.getElementById('cfg-bo').value),
+    pullback_lookback_bars: parseInt(document.getElementById('cfg-pb-lookback').value),
+    pullback_ema_buffer_pct: parseFloat(document.getElementById('cfg-pb-buffer').value),
+    rsi_overbought: parseInt(document.getElementById('cfg-rsi-ob').value),
+    rsi_oversold: parseInt(document.getElementById('cfg-rsi-os').value),
+    use_breakout: document.getElementById('cfg-use-bo').checked,
+    use_rsi: document.getElementById('cfg-use-rsi').checked,
+    use_ma: document.getElementById('cfg-use-ma').checked
   };
   const res = await fetch(API + '/api/backtest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) });
   const bt = await res.json();
@@ -1557,10 +1748,12 @@ window.onload = () => {
   pollState(); pollTrades();
   pollDhanConnection();
   loadAtmData();
-  setInterval(pollState, 10000);
+  loadJournal();
+  setInterval(pollState, 5000);
   setInterval(pollTrades, 5000);
   setInterval(pollDhanConnection, 15000);
   setInterval(loadAtmData, 15000);
+  setInterval(loadJournal, 15000);
 };
 </script>
 </body>
