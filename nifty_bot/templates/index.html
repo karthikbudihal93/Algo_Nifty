@@ -34,7 +34,6 @@ body { background: var(--bg); color: var(--text); font-family: -apple-system, Bl
 .app { display: grid; grid-template-rows: 56px 1fr; height: 100vh; }
 .topbar { background: var(--bg2); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 20px; gap: 16px; position: sticky; top: 0; z-index: 100; }
 .topbar-logo { font-size: 15px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 8px; }
-.topbar-logo-img { width: 42px; height: 42px; object-fit: contain; border-radius: 50%; display: block; }
 .topbar-logo span { color: var(--green); }
 .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .status-pill { display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 20px; font-size: 12px; background: var(--bg3); border: 1px solid var(--border); }
@@ -145,22 +144,58 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
 .mini-stat-label { font-size: 11px; color: var(--text2); margin-bottom: 6px; }
 .mini-stat-value { font-size: 18px; font-weight: 600; color: var(--text); }
 
-/* ── Trading journal ── */
-.journal-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; flex-wrap:wrap; }
-.journal-nav { display:flex; align-items:center; gap:8px; }
-.journal-summary { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:14px; }
-.journal-calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; }
-.journal-weekday { font-size:10px; color:var(--text3); text-align:center; padding:4px 0; }
-.journal-day { min-height:92px; background:var(--bg3); border:1px solid rgba(255,255,255,0.05); border-radius:6px; padding:9px 10px; display:flex; flex-direction:column; justify-content:space-between; }
-.journal-day.empty { background:transparent; border-color:transparent; }
-.journal-day.win { background:rgba(20,158,146,0.92); border-color:rgba(46,232,211,0.22); }
-.journal-day.loss { background:rgba(210,45,78,0.92); border-color:rgba(255,107,135,0.25); }
-.journal-day.flat { background:rgba(33,38,45,0.9); }
-.journal-date { font-size:11px; color:rgba(255,255,255,0.7); text-align:right; }
-.journal-pnl { font-size:13px; font-weight:700; color:#fff; font-variant-numeric:tabular-nums; }
-.journal-detail { font-size:11px; color:rgba(255,255,255,0.82); line-height:1.45; }
-.journal-recent { margin-top:14px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-.journal-trade { background:var(--bg3); border:1px solid var(--border); border-radius:6px; padding:8px 10px; font-size:12px; display:flex; justify-content:space-between; gap:10px; }
+/* ── Journal calendar ── */
+.journal-shell { background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px; margin-bottom: 14px; }
+.journal-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.9fr); gap: 14px; }
+.journal-hero { background: linear-gradient(180deg, rgba(88,166,255,0.06), rgba(255,255,255,0)); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 18px; min-width: 0; }
+.journal-kicker { font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase; color: var(--text2); margin-bottom: 10px; }
+.journal-monthbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.journal-monthbar button { padding: 5px 10px; line-height: 1; }
+.journal-month { font-size: 34px; line-height: 1.05; font-weight: 700; letter-spacing: 0; }
+.journal-sub { font-size: 13px; color: var(--text2); margin-top: 6px; }
+.journal-net-label { font-size: 12px; letter-spacing: 1.1px; text-transform: uppercase; color: var(--text2); margin-top: 18px; }
+.journal-net { font-size: 42px; font-weight: 700; line-height: 1.05; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.journal-net.pos { color: var(--green); }
+.journal-net.neg { color: var(--red); }
+.journal-net.neutral { color: var(--text); }
+.journal-foot { margin-top: 12px; font-size: 12px; color: var(--text2); }
+.journal-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.journal-summary { background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 15px; min-width: 0; }
+.journal-summary-label { font-size: 11px; color: var(--text2); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .8px; }
+.journal-summary-value { font-size: 20px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.journal-summary-sub { margin-top: 5px; font-size: 11px; color: var(--text3); min-height: 14px; }
+.journal-calendar { margin-top: 14px; overflow-x: auto; padding-bottom: 4px; }
+.journal-calendar-grid { display: grid; grid-template-columns: repeat(8, minmax(88px, 1fr)); gap: 8px; min-width: 760px; }
+.journal-dow { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--text2); text-align: center; padding: 4px 0; }
+.journal-day, .journal-week { background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius); min-height: 88px; padding: 10px 10px 8px; display: flex; flex-direction: column; justify-content: space-between; }
+.journal-day.outside { opacity: .35; }
+.journal-day-num { font-size: 13px; font-weight: 600; color: var(--text); }
+.journal-day-pnl { font-size: 18px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.journal-day.pos, .journal-week.pos { background: rgba(63,185,80,0.08); }
+.journal-day.neg, .journal-week.neg { background: rgba(248,81,73,0.08); }
+.journal-day.neutral, .journal-week.neutral { background: var(--bg3); }
+.journal-day-pnl.pos { color: var(--green); }
+.journal-day-pnl.neg { color: var(--red); }
+.journal-day-pnl.neutral { color: var(--text2); }
+.journal-week-label { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--text2); }
+.journal-week-value { font-size: 17px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.journal-week-sub { font-size: 11px; color: var(--text3); margin-top: 6px; }
+.journal-calendar-legend { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; font-size: 11px; color: var(--text2); }
+.journal-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px; background: var(--bg3); border: 1px solid var(--border); }
+.journal-dot { width: 8px; height: 8px; border-radius: 50%; }
+.journal-dot.pos { background: var(--green); }
+.journal-dot.neg { background: var(--red); }
+.journal-dot.neutral { background: var(--text3); }
+
+@media (max-width: 1200px) {
+  .journal-layout { grid-template-columns: 1fr; }
+}
+@media (max-width: 700px) {
+  .journal-summary-grid { grid-template-columns: 1fr; }
+  .journal-month { font-size: 28px; }
+  .journal-net { font-size: 34px; }
+  .journal-calendar-grid { min-width: 700px; }
+}
 
 /* ── Nifty ticker ── */
 .nifty-ticker { display: flex; align-items: baseline; gap: 10px; padding: 12px 16px; background: var(--bg3); border-radius: var(--radius); border: 1px solid var(--border); margin-bottom: 14px; }
@@ -186,10 +221,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
 
   <!-- Top bar -->
   <div class="topbar">
-    <div class="topbar-logo">
-      <img class="topbar-logo-img" src="/static/images/algo-trading-bot-logo.png" alt="Algo Trading Bot logo">
-      Nifty<span>Bot</span>
-    </div>
+    <div class="topbar-logo">⚡ Nifty<span>Bot</span></div>
     <div class="topbar-right">
       <div class="nifty-ticker" style="padding:5px 12px;margin:0">
         <span class="nifty-label">NIFTY</span>
@@ -320,6 +352,10 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
                 <span style="color:var(--text2)">Pullback</span>
                 <span class="signal-badge sig-neutral" id="dash-pb-sig">—</span>
               </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;padding:7px 0;border-bottom:1px solid var(--border)">
+                <span style="color:var(--text2)">Scalping</span>
+                <span class="signal-badge sig-neutral" id="dash-scalp-sig">—</span>
+              </div>
               <div class="combined-signal" style="margin-top:4px">
                 <span class="combined-label">Decision</span>
                 <span class="combined-val" id="dash-combined">Waiting</span>
@@ -429,7 +465,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           <table class="trade-table">
             <thead><tr>
               <th>Time</th><th>Action</th><th>Type</th><th>Strike</th>
-              <th>Entry</th><th>Exit</th><th>Lots / Qty</th><th>P&L</th><th>Reason</th>
+              <th>Entry</th><th>Exit</th><th>Qty</th><th>P&L</th><th>Reason</th>
             </tr></thead>
             <tbody id="paper-trades-body"><tr><td colspan="9" style="text-align:center;color:var(--text2);padding:20px">Start the bot to begin paper trading</td></tr></tbody>
           </table>
@@ -448,10 +484,10 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
               <div style="font-size:11px;color:var(--text2);margin-top:6px">Oversold &lt; 30 | Overbought &gt; 70</div>
             </div>
             <div class="signal-card">
-              <div class="signal-name">EMA Crossover (5 / 39)</div>
+              <div class="signal-name">EMA Crossover (9 / 21)</div>
               <div style="display:flex;gap:12px;margin-top:4px">
-                <div><div style="font-size:10px;color:var(--text2)">Fast (5)</div><div class="signal-val" id="s-ma-fast" style="font-size:16px">—</div></div>
-                <div><div style="font-size:10px;color:var(--text2)">Slow (39)</div><div class="signal-val" id="s-ma-slow" style="font-size:16px">—</div></div>
+                <div><div style="font-size:10px;color:var(--text2)">Fast (9)</div><div class="signal-val" id="s-ma-fast" style="font-size:16px">—</div></div>
+                <div><div style="font-size:10px;color:var(--text2)">Slow (21)</div><div class="signal-val" id="s-ma-slow" style="font-size:16px">—</div></div>
               </div>
               <div style="margin-top:8px"><span class="signal-badge" id="s-ma-sig">Neutral</span></div>
             </div>
@@ -484,7 +520,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           <div class="card-title">Backtest Parameters</div>
           <div class="form-row col4">
             <div class="form-group"><label>From date</label><input type="date" id="bt-from" value="2026-04-20"></div>
-            <div class="form-group"><label>To date</label><input type="date" id="bt-to" value="2026-04-20"></div>
+            <div class="form-group"><label>To date</label><input type="date" id="bt-to" value="2024-12-31"></div>
             <div class="form-group"><label>Capital ₹</label><input type="number" id="bt-cap" value="100000"></div>
             <div class="form-group"><label>Brokerage/trade ₹</label><input type="number" id="bt-brok" value="20"></div>
           </div>
@@ -529,37 +565,52 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
       </div>
 
       <div id="panel-data" class="panel">
-        <div class="card">
-          <div class="journal-head">
-            <div>
-              <div class="card-title" style="margin-bottom:4px">Trading Journal</div>
-              <div style="font-size:12px;color:var(--text2)" id="journal-subtitle">Daily P&L loaded from CSV journal</div>
+        <div class="journal-shell">
+          <div class="journal-layout">
+            <div class="journal-hero">
+              <div class="journal-kicker">Trading journal</div>
+              <div class="journal-monthbar">
+                <button type="button" id="journal-prev-month" onclick="shiftJournalMonth(-1)">‹</button>
+                <div class="journal-month" id="journal-month-title">June 2026</div>
+                <button type="button" id="journal-next-month" onclick="shiftJournalMonth(1)">›</button>
+              </div>
+              <div class="journal-sub" id="journal-subtitle">Daily trade log performance</div>
+              <div class="journal-net-label">Net profit / loss</div>
+              <div class="journal-net neutral" id="journal-net-value">Rs. 0</div>
+              <div class="journal-foot" id="journal-foot">Green days 0/0</div>
             </div>
-            <div class="journal-nav">
-              <button onclick="changeJournalMonth(-1)">Previous</button>
-              <input type="month" id="journal-month" onchange="loadJournal()" style="width:150px">
-              <button onclick="changeJournalMonth(1)">Next</button>
+            <div class="journal-summary-grid">
+              <div class="journal-summary">
+                <div class="journal-summary-label">Avg daily P/L</div>
+                <div class="journal-summary-value" id="journal-avg-value">Rs. 0</div>
+                <div class="journal-summary-sub" id="journal-avg-sub">Across trading days</div>
+              </div>
+              <div class="journal-summary">
+                <div class="journal-summary-label">Best day</div>
+                <div class="journal-summary-value" id="journal-best-value">Rs. 0</div>
+                <div class="journal-summary-sub" id="journal-best-sub">No trades yet</div>
+              </div>
+              <div class="journal-summary">
+                <div class="journal-summary-label">Trading days</div>
+                <div class="journal-summary-value" id="journal-days-value">0</div>
+                <div class="journal-summary-sub" id="journal-days-sub">With closed trades</div>
+              </div>
+              <div class="journal-summary">
+                <div class="journal-summary-label">Win rate</div>
+                <div class="journal-summary-value" id="journal-win-value">0%</div>
+                <div class="journal-summary-sub" id="journal-win-sub">Green days / trading days</div>
+              </div>
             </div>
           </div>
-          <div class="journal-summary">
-            <div class="mini-stat"><div class="mini-stat-label">Month P&L</div><div class="mini-stat-value" id="journal-pnl">--</div></div>
-            <div class="mini-stat"><div class="mini-stat-label">Closed trades</div><div class="mini-stat-value" id="journal-trades">--</div></div>
-            <div class="mini-stat"><div class="mini-stat-label">Win rate</div><div class="mini-stat-value" id="journal-win-rate">--</div></div>
-            <div class="mini-stat"><div class="mini-stat-label">Scalp / normal logs</div><div class="mini-stat-value" id="journal-log-mix">--</div></div>
+          <div class="journal-calendar">
+            <div class="journal-calendar-grid" id="journal-calendar-grid"></div>
+            <div class="journal-calendar-legend">
+              <span class="journal-chip"><span class="journal-dot pos"></span> Profit day</span>
+              <span class="journal-chip"><span class="journal-dot neg"></span> Loss day</span>
+              <span class="journal-chip"><span class="journal-dot neutral"></span> No trades</span>
+            </div>
           </div>
-          <div class="journal-calendar" id="journal-calendar"></div>
-          <div class="journal-recent" id="journal-recent"></div>
-        </div>
-
-        <div class="card">
-            <div class="card-title">Stored ATM 3-Minute Data</div>
-          <div class="mini-stats">
-            <div class="mini-stat"><div class="mini-stat-label">Rows loaded</div><div class="mini-stat-value" id="atm-row-count">â€”</div></div>
-            <div class="mini-stat"><div class="mini-stat-label">Latest close</div><div class="mini-stat-value" id="atm-last-close">â€”</div></div>
-            <div class="mini-stat"><div class="mini-stat-label">Latest ATM strike</div><div class="mini-stat-value" id="atm-last-strike">â€”</div></div>
-            <div class="mini-stat"><div class="mini-stat-label">Source file</div><div class="mini-stat-value" id="atm-source-file" style="font-size:12px">â€”</div></div>
-          </div>
-          <div style="margin-top:10px;font-size:12px;color:var(--text2)" id="atm-meta">Waiting for stored data...</div>
+          <div id="atm-meta" style="margin-top:12px;font-size:12px;color:var(--text2)">Waiting for stored data...</div>
         </div>
 
         <div class="card">
@@ -583,7 +634,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
         <div class="card">
           <div class="card-title">All Trades</div>
           <table class="trade-table">
-            <thead><tr><th>Time</th><th>Action</th><th>Type</th><th>Strike</th><th>Entry</th><th>Exit</th><th>Lots / Qty</th><th>P&L</th><th>Reason</th></tr></thead>
+            <thead><tr><th>Time</th><th>Action</th><th>Type</th><th>Strike</th><th>Entry</th><th>Exit</th><th>Qty</th><th>P&L</th><th>Reason</th></tr></thead>
             <tbody id="all-trades-body"><tr><td colspan="9" style="text-align:center;color:var(--text2);padding:20px">No trades yet</td></tr></tbody>
           </table>
         </div>
@@ -593,7 +644,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
       <div id="panel-strategy" class="panel">
         <div class="card">
           <div class="card-title">Instrument</div>
-          <div class="form-row col4">
+          <div class="form-row col3">
             <div class="form-group"><label>Underlying</label>
               <select id="cfg-underlying"><option>NIFTY 50</option><option>BANKNIFTY</option><option>FINNIFTY</option></select>
             </div>
@@ -602,9 +653,6 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
             </div>
             <div class="form-group"><label>Strike type</label>
               <select id="cfg-strike"><option value="ATM">ATM</option><option value="1OTM">1 OTM</option><option value="2OTM">2 OTM</option><option value="1ITM">1 ITM</option></select>
-            </div>
-            <div class="form-group"><label>Candle interval</label>
-              <select id="cfg-candle"><option value="3">3 min</option><option value="5">5 min</option></select>
             </div>
           </div>
           <div class="form-group" style="margin-bottom:12px"><label>Option type trigger</label>
@@ -621,12 +669,15 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           <div class="range-row"><label>Stop Loss %</label><input type="range" min="1" max="50" step="1" id="cfg-sl" value="12" oninput="document.getElementById('v-sl').textContent=this.value+'%'"><span class="range-val" id="v-sl">12%</span></div>
           <div class="range-row"><label>Target %</label><input type="range" min="1" max="100" step="1" id="cfg-tp" value="24" oninput="document.getElementById('v-tp').textContent=this.value+'%'"><span class="range-val" id="v-tp">24%</span></div>
           <div class="range-row"><label>Trailing SL %</label><input type="range" min="0" max="20" step="1" id="cfg-tsl" value="5" oninput="document.getElementById('v-tsl').textContent=this.value+'%'"><span class="range-val" id="v-tsl">5%</span></div>
-          <div class="range-row"><label>Max daily loss %</label><input type="range" min="5" max="25" step="5" id="cfg-mdl" value="10" oninput="document.getElementById('v-mdl').textContent=this.value+'%'"><span class="range-val" id="v-mdl">10%</span></div>
+          <div class="range-row"><label>Max daily loss %</label><input type="range" min="5" max="50" step="5" id="cfg-mdl" value="10" oninput="document.getElementById('v-mdl').textContent=this.value+'%'"><span class="range-val" id="v-mdl">10%</span></div>
           <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
-            <div class="range-row"><label>Scalp SL %</label><input type="range" min="1" max="5" step="0.5" id="cfg-scalp-sl" value="2" oninput="document.getElementById('v-scalp-sl').textContent=parseFloat(this.value).toFixed(1)+'%'"><span class="range-val" id="v-scalp-sl">2.0%</span></div>
-            <div class="range-row"><label>Scalp Target %</label><input type="range" min="5" max="10" step="0.5" id="cfg-scalp-tp" value="7" oninput="document.getElementById('v-scalp-tp').textContent=parseFloat(this.value).toFixed(1)+'%'"><span class="range-val" id="v-scalp-tp">7.0%</span></div>
-            <div class="range-row"><label>Breakeven after %</label><input type="range" min="1" max="5" step="0.5" id="cfg-scalp-be" value="3" oninput="document.getElementById('v-scalp-be').textContent=parseFloat(this.value).toFixed(1)+'%'"><span class="range-val" id="v-scalp-be">3.0%</span></div>
+            <div style="font-size:12px;font-weight:500;margin-bottom:10px">Scalping Risk</div>
+            <div class="range-row"><label>Scalp SL %</label><input type="range" min="0.5" max="20" step="0.5" id="cfg-scp-sl" value="2" oninput="document.getElementById('v-scp-sl').textContent=this.value+'%'"><span class="range-val" id="v-scp-sl">2%</span></div>
+            <div class="range-row"><label>Scalp Target %</label><input type="range" min="1" max="25" step="0.5" id="cfg-scp-tp" value="7" oninput="document.getElementById('v-scp-tp').textContent=this.value+'%'"><span class="range-val" id="v-scp-tp">7%</span></div>
+            <div class="range-row"><label>Scalp Trailing SL %</label><input type="range" min="0" max="10" step="0.5" id="cfg-scp-tsl" value="1" oninput="document.getElementById('v-scp-tsl').textContent=this.value+'%'"><span class="range-val" id="v-scp-tsl">1%</span></div>
+            <div style="font-size:12px;color:var(--text2)">These scalp values are used only when strategy mode is set to Scalping. Classic and Pullback keep using the main risk settings above.</div>
           </div>
+          <div style="margin-top:14px;font-size:12px;color:var(--text2)">These percentages apply to the option premium, not your full account balance. Final rupee loss depends on entry premium, lot size, and charges. Daily loss can be set up to 50%.</div>
         </div>
 
         <div class="card">
@@ -645,8 +696,8 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
             </div>
             <div>
               <div style="font-size:12px;font-weight:500;margin-bottom:10px">Moving Average</div>
-              <div class="range-row" style="margin-bottom:4px"><label style="min-width:50px;font-size:12px">Fast EMA</label><input type="range" min="3" max="20" step="1" id="cfg-ma-fast" value="5" oninput="document.getElementById('v-ma-fast').textContent=this.value"><span class="range-val" id="v-ma-fast">5</span></div>
-              <div class="range-row" style="margin-bottom:6px"><label style="min-width:50px;font-size:12px">Slow EMA</label><input type="range" min="15" max="50" step="1" id="cfg-ma-slow" value="39" oninput="document.getElementById('v-ma-slow').textContent=this.value"><span class="range-val" id="v-ma-slow">39</span></div>
+              <div class="range-row" style="margin-bottom:4px"><label style="min-width:50px;font-size:12px">Fast EMA</label><input type="range" min="3" max="20" step="1" id="cfg-ma-fast" value="9" oninput="document.getElementById('v-ma-fast').textContent=this.value"><span class="range-val" id="v-ma-fast">9</span></div>
+              <div class="range-row" style="margin-bottom:6px"><label style="min-width:50px;font-size:12px">Slow EMA</label><input type="range" min="15" max="50" step="1" id="cfg-ma-slow" value="21" oninput="document.getElementById('v-ma-slow').textContent=this.value"><span class="range-val" id="v-ma-slow">21</span></div>
               <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="cfg-use-ma" checked> Enable</label>
             </div>
             <div>
@@ -654,6 +705,12 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
               <div class="range-row" style="margin-bottom:4px"><label style="min-width:80px;font-size:12px">Lookback bars</label><input type="range" min="3" max="20" step="1" id="cfg-pb-lookback" value="6" oninput="document.getElementById('v-pb-lookback').textContent=this.value"><span class="range-val" id="v-pb-lookback">6</span></div>
               <div class="range-row" style="margin-bottom:6px"><label style="min-width:80px;font-size:12px">EMA buffer %</label><input type="range" min="0" max="2" step="0.1" id="cfg-pb-buffer" value="0.5" oninput="document.getElementById('v-pb-buffer').textContent=parseFloat(this.value).toFixed(1)+'%'"><span class="range-val" id="v-pb-buffer">0.5%</span></div>
               <div style="font-size:12px;color:var(--text2)">Separate trend-pullback-reclaim logic. Classic mode is unchanged unless you switch below.</div>
+            </div>
+            <div>
+              <div style="font-size:12px;font-weight:500;margin-bottom:10px">Scalping</div>
+              <div class="range-row" style="margin-bottom:4px"><label style="min-width:80px;font-size:12px">Lookback bars</label><input type="range" min="2" max="10" step="1" id="cfg-scp-lookback" value="4" oninput="document.getElementById('v-scp-lookback').textContent=this.value"><span class="range-val" id="v-scp-lookback">4</span></div>
+              <div class="range-row" style="margin-bottom:6px"><label style="min-width:80px;font-size:12px">EMA buffer %</label><input type="range" min="0" max="1" step="0.05" id="cfg-scp-buffer" value="0.25" oninput="document.getElementById('v-scp-buffer').textContent=parseFloat(this.value).toFixed(2)+'%'"><span class="range-val" id="v-scp-buffer">0.25%</span></div>
+              <div style="font-size:12px;color:var(--text2)">Fast momentum mode for quicker entries and exits.</div>
             </div>
           </div>
           <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
@@ -667,24 +724,22 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
             <label style="font-size:12px;color:var(--text2);margin-bottom:6px;display:block">Strategy mode</label>
             <div class="toggle-group" style="max-width:320px">
-              <button class="toggle-btn active" id="tog-strategy-ema_5_39" onclick="setStrategyMode('ema_5_39')">EMA</button>
-              <button class="toggle-btn" id="tog-strategy-scalp_5s" onclick="setStrategyMode('scalp_5s')">5s Scalp</button>
-              <button class="toggle-btn" id="tog-strategy-classic" onclick="setStrategyMode('classic')">Classic</button>
+              <button class="toggle-btn active" id="tog-strategy-classic" onclick="setStrategyMode('classic')">Classic</button>
               <button class="toggle-btn" id="tog-strategy-pullback" onclick="setStrategyMode('pullback')">Pullback</button>
+              <button class="toggle-btn" id="tog-strategy-scalping" onclick="setStrategyMode('scalping')">Scalping</button>
             </div>
-            <div style="font-size:12px;color:var(--text2);margin-top:8px">5s Scalp uses fast live ticks for momentum bursts; use 5-10% target and tight stop settings.</div>
-            <div class="range-row" style="margin-top:10px;max-width:460px"><label>Scalp momentum points</label><input type="range" min="5" max="30" step="1" id="cfg-scalp-momentum" value="12" oninput="document.getElementById('v-scalp-momentum').textContent=this.value"><span class="range-val" id="v-scalp-momentum">12</span></div>
-            <div class="range-row" style="max-width:460px"><label>Continuous min trend</label><input type="range" min="0" max="5" step="0.5" id="cfg-scalp-min-trend" value="0.5" oninput="document.getElementById('v-scalp-min-trend').textContent=parseFloat(this.value).toFixed(1)"><span class="range-val" id="v-scalp-min-trend">0.5</span></div>
-            <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-top:8px"><input type="checkbox" id="cfg-scalp-continuous" checked> Continuous 5s micro-trend entries</label>
           </div>
         </div>
 
         <div class="card">
           <div class="card-title">Entry / Exit Timing</div>
-          <div class="form-row col3">
+          <div class="form-row col4">
             <div class="form-group"><label>Entry window start</label><input type="time" id="cfg-entry-start" value="09:35"></div>
             <div class="form-group"><label>Entry window end</label><input type="time" id="cfg-entry-end" value="14:30"></div>
             <div class="form-group"><label>Force exit time</label><input type="time" id="cfg-force-exit" value="15:15"></div>
+            <div class="form-group"><label>Candle interval (min)</label>
+              <select id="cfg-candle"><option>1</option><option selected>5</option><option>15</option><option>60</option></select>
+            </div>
           </div>
           <div style="background:var(--amber-bg);border:1px solid rgba(210,153,34,0.3);border-radius:var(--radius);padding:10px 14px;font-size:12px;color:var(--amber)">
             ⚠ <strong>Expiry rule:</strong> On every <strong>Tuesday</strong> (NIFTY weekly expiry), no new trades will be placed after <strong>3:00 PM</strong>. All open positions will be force-closed regardless of the force-exit time above.
@@ -761,10 +816,11 @@ let tradeMode = 'paper';
 let tradeModeHydrated = false;
 let tradeModeUserSelected = false;
 let entryStrategyMode = 'classic';
-let atmChart, atmCandleSeries;
 let atmDataPage = 1;
 const atmPageSize = 20;
-let journalMonth = new Date().toISOString().slice(0, 7);
+let journalTrades = [];
+let journalViewDate = new Date();
+let journalInitialized = false;
 let backtestTradePage = 1;
 const backtestTradePageSize = 100;
 let backtestTrades = [];
@@ -776,9 +832,14 @@ function switchPanel(id) {
   document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById('panel-' + id).classList.add('active');
-  event.currentTarget.classList.add('active');
+  if (typeof event !== 'undefined' && event.currentTarget) {
+    event.currentTarget.classList.add('active');
+  } else {
+    const nav = Array.from(document.querySelectorAll('.nav-item')).find(n => (n.textContent || '').trim().toLowerCase() === id);
+    if (nav) nav.classList.add('active');
+  }
   if (id === 'dhan') loadBotCodeDisplay();
-  if (id === 'data') { loadJournal(); loadAtmData(); }
+  if (id === 'data') loadAtmData();
 }
 
 // ── Charts ──
@@ -823,42 +884,6 @@ function initOptionCharts() {
   if (!itmPeChart) itmPeChart = createOptionChart('itmPeChart', '#f85149');
   if (!otmCeChart) otmCeChart = createOptionChart('otmCeChart', '#58a6ff');
   if (!otmPeChart) otmPeChart = createOptionChart('otmPeChart', '#f85149');
-}
-function initAtmChart() {
-  const container = document.getElementById('atm-candle-chart');
-  if (!container || atmChart) return;
-  if (!window.LightweightCharts) {
-    const meta = document.getElementById('atm-meta');
-    if (meta) meta.textContent = 'Candle chart library not loaded; latest data table is still available below.';
-    return;
-  }
-  atmChart = LightweightCharts.createChart(container, {
-    layout: { background: { color: '#21262d' }, textColor: '#8b949e' },
-    grid: { vertLines: { color: 'rgba(255,255,255,0.04)' }, horzLines: { color: 'rgba(255,255,255,0.04)' } },
-    rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)' },
-    timeScale: { borderColor: 'rgba(255,255,255,0.08)', timeVisible: true, secondsVisible: false },
-    crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-  });
-  const seriesOptions = {
-    upColor: '#3fb950',
-    downColor: '#f85149',
-    wickUpColor: '#3fb950',
-    wickDownColor: '#f85149',
-    borderVisible: false,
-  };
-  if (typeof atmChart.addCandlestickSeries === 'function') {
-    atmCandleSeries = atmChart.addCandlestickSeries(seriesOptions);
-  } else if (typeof atmChart.addSeries === 'function' && LightweightCharts.CandlestickSeries) {
-    atmCandleSeries = atmChart.addSeries(LightweightCharts.CandlestickSeries, seriesOptions);
-  } else {
-    const meta = document.getElementById('atm-meta');
-    if (meta) meta.textContent = 'Candlestick series is unavailable; latest data table is still available below.';
-    return;
-  }
-  window.addEventListener('resize', () => {
-    if (atmChart) atmChart.applyOptions({ width: container.clientWidth });
-  });
-  atmChart.applyOptions({ width: container.clientWidth, height: 360 });
 }
 function updatePriceCharts(price) {
   const t = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -950,6 +975,179 @@ function fmtRs(v) {
   const sign = n > 0 ? '+' : n < 0 ? '-' : '';
   return sign + 'Rs. ' + Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 }
+function fmtCompactRs(v) {
+  const n = Number(v || 0);
+  const sign = n > 0 ? '+' : n < 0 ? '-' : '';
+  const abs = Math.abs(n);
+  let body = abs.toLocaleString('en-IN', { maximumFractionDigits: 0 });
+  if (abs >= 100000) {
+    body = (abs / 100000).toFixed(abs >= 1000000 ? 1 : 0).replace(/\.0$/, '') + 'L';
+  } else if (abs >= 1000) {
+    body = (abs / 1000).toFixed(abs >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'K';
+  }
+  return sign + 'Rs. ' + body;
+}
+function parseTradeDate(value) {
+  if (!value) return null;
+  const raw = String(value).trim().replace(' ', 'T');
+  const normalized = raw.replace(/(\.\d{3})\d+/, '$1');
+  const dt = new Date(normalized);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+function monthStart(date) {
+  return new Date(date.getFullYear(), date.getMonth(), 1);
+}
+function isExitTrade(trade) {
+  return String(trade?.type || '').toUpperCase() === 'EXIT';
+}
+function getJournalMonthLabel(date) {
+  return date.toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+}
+function summarizeJournal(trades, viewDate) {
+  const year = viewDate.getFullYear();
+  const month = viewDate.getMonth();
+  const exitTrades = (trades || []).filter(isExitTrade).map(t => ({ ...t, _dt: parseTradeDate(t.timestamp) })).filter(t => t._dt && t._dt.getFullYear() === year && t._dt.getMonth() === month);
+  const daily = new Map();
+  exitTrades.forEach(t => {
+    const day = t._dt.getDate();
+    const pnl = Number(t.pnl || 0);
+    daily.set(day, (daily.get(day) || 0) + pnl);
+  });
+  const entries = [...daily.entries()].sort((a, b) => a[0] - b[0]);
+  const tradingDays = entries.length;
+  const greenDays = entries.filter(([, pnl]) => pnl > 0).length;
+  const redDays = entries.filter(([, pnl]) => pnl < 0).length;
+  const total = entries.reduce((sum, [, pnl]) => sum + pnl, 0);
+  const bestEntry = entries.reduce((best, current) => (!best || current[1] > best[1] ? current : best), null);
+  const avg = tradingDays ? total / tradingDays : 0;
+  return {
+    daily,
+    exitTrades,
+    total,
+    avg,
+    bestEntry,
+    tradingDays,
+    greenDays,
+    redDays,
+    winRate: tradingDays ? Math.round((greenDays / tradingDays) * 100) : 0,
+  };
+}
+function renderJournalCalendar(trades, viewDate) {
+  const grid = document.getElementById('journal-calendar-grid');
+  if (!grid) return;
+  const summary = summarizeJournal(trades, viewDate);
+  const year = viewDate.getFullYear();
+  const month = viewDate.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const firstDow = new Date(year, month, 1).getDay();
+  const prevMonthDays = new Date(year, month, 0).getDate();
+
+  const cells = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat','Week'].map(d => `<div class="journal-dow">${d}</div>`);
+  let day = 1;
+  for (let week = 0; week < 6; week++) {
+    const weekDays = [];
+    let weekTotal = 0;
+    let weekHasData = false;
+    for (let dow = 0; dow < 7; dow++) {
+      let cellHtml = '';
+      let cellPnl = null;
+      if (week === 0 && dow < firstDow) {
+        const dayNum = prevMonthDays - firstDow + dow + 1;
+        cellHtml = `<div class="journal-day outside"><div class="journal-day-num">${dayNum}</div><div class="journal-day-pnl neutral">—</div></div>`;
+      } else if (day > daysInMonth) {
+        const nextDay = day - daysInMonth;
+        cellHtml = `<div class="journal-day outside"><div class="journal-day-num">${nextDay}</div><div class="journal-day-pnl neutral">—</div></div>`;
+        day++;
+      } else {
+        cellPnl = summary.daily.get(day) ?? null;
+        const tradesOnDay = (summary.exitTrades || []).filter(t => t._dt && t._dt.getDate() === day);
+        if (cellPnl != null) {
+          weekTotal += cellPnl;
+          weekHasData = true;
+        }
+        const pnlClass = cellPnl > 0 ? 'pos' : cellPnl < 0 ? 'neg' : 'neutral';
+        const pnlText = cellPnl == null ? '—' : fmtCompactRs(cellPnl);
+        const countText = tradesOnDay.length ? `${tradesOnDay.length} trade${tradesOnDay.length > 1 ? 's' : ''}` : 'No trades';
+        cellHtml = `
+          <div class="journal-day ${pnlClass}">
+            <div class="journal-day-num">${day}</div>
+            <div class="journal-day-pnl ${pnlClass}">${pnlText}</div>
+            <div class="journal-week-sub">${countText}</div>
+          </div>
+        `;
+        day++;
+      }
+      weekDays.push(cellHtml);
+    }
+    const weekClass = weekHasData ? (weekTotal > 0 ? 'pos' : weekTotal < 0 ? 'neg' : 'neutral') : 'neutral';
+    weekDays.push(`
+      <div class="journal-week ${weekClass}">
+        <div class="journal-week-label">Week ${week + 1}</div>
+        <div class="journal-week-value">${weekHasData ? fmtCompactRs(weekTotal) : '—'}</div>
+        <div class="journal-week-sub">${weekHasData ? 'Weekly result' : 'No trades'}</div>
+      </div>
+    `);
+    cells.push(...weekDays);
+    if (day > daysInMonth) break;
+  }
+  grid.innerHTML = cells.join('');
+}
+function renderJournalDashboard(trades) {
+  if (!journalInitialized) {
+    const exitTrades = (trades || []).filter(isExitTrade).map(t => ({ ...t, _dt: parseTradeDate(t.timestamp) })).filter(t => t._dt);
+    const anchor = exitTrades.length ? exitTrades.sort((a, b) => b._dt - a._dt)[0]._dt : new Date();
+    journalViewDate = monthStart(anchor);
+    journalInitialized = true;
+  }
+
+  const summary = summarizeJournal(trades, journalViewDate);
+  const titleEl = document.getElementById('journal-month-title');
+  const subEl = document.getElementById('journal-subtitle');
+  const netEl = document.getElementById('journal-net-value');
+  const footEl = document.getElementById('journal-foot');
+  const avgEl = document.getElementById('journal-avg-value');
+  const avgSubEl = document.getElementById('journal-avg-sub');
+  const bestEl = document.getElementById('journal-best-value');
+  const bestSubEl = document.getElementById('journal-best-sub');
+  const daysEl = document.getElementById('journal-days-value');
+  const daysSubEl = document.getElementById('journal-days-sub');
+  const winEl = document.getElementById('journal-win-value');
+  const winSubEl = document.getElementById('journal-win-sub');
+
+  if (titleEl) titleEl.textContent = getJournalMonthLabel(journalViewDate);
+  if (subEl) subEl.textContent = summary.tradingDays
+    ? `${summary.tradingDays} closed trading day${summary.tradingDays > 1 ? 's' : ''} from the trade log`
+    : 'No closed trades in this month yet';
+  if (netEl) {
+    netEl.textContent = fmtRs(summary.total);
+    netEl.className = `journal-net ${summary.total > 0 ? 'pos' : summary.total < 0 ? 'neg' : 'neutral'}`;
+  }
+  if (footEl) footEl.textContent = `Closing in this month in Green ${summary.greenDays}/${summary.tradingDays}`;
+  if (avgEl) {
+    avgEl.textContent = fmtRs(summary.avg);
+    avgEl.style.color = summary.avg > 0 ? 'var(--green)' : summary.avg < 0 ? 'var(--red)' : 'var(--text)';
+  }
+  if (avgSubEl) avgSubEl.textContent = summary.tradingDays ? 'Average per trading day' : 'Waiting for closed trades';
+  if (bestEl) {
+    bestEl.textContent = summary.bestEntry ? fmtRs(summary.bestEntry[1]) : 'Rs. 0';
+    bestEl.style.color = summary.bestEntry && summary.bestEntry[1] > 0 ? 'var(--green)' : summary.bestEntry && summary.bestEntry[1] < 0 ? 'var(--red)' : 'var(--text)';
+  }
+  if (bestSubEl) {
+    bestSubEl.textContent = summary.bestEntry
+      ? new Date(journalViewDate.getFullYear(), journalViewDate.getMonth(), summary.bestEntry[0]).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
+      : 'No closed trade day yet';
+  }
+  if (daysEl) daysEl.textContent = String(summary.tradingDays);
+  if (daysSubEl) daysSubEl.textContent = `${summary.greenDays} green, ${summary.redDays} red`;
+  if (winEl) winEl.textContent = `${summary.winRate}%`;
+  if (winSubEl) winSubEl.textContent = summary.tradingDays ? 'Green days / trading days' : 'No closed trading days';
+
+  renderJournalCalendar(trades, journalViewDate);
+}
+function shiftJournalMonth(delta) {
+  journalViewDate = monthStart(new Date(journalViewDate.getFullYear(), journalViewDate.getMonth() + delta, 1));
+  renderJournalDashboard(journalTrades);
+}
 function fmtDateTime(value) {
   if (!value) return '-';
   const dt = new Date(value);
@@ -984,7 +1182,7 @@ async function pollState() {
 }
 async function pollTrades() {
   try {
-    const res = await fetch(API + `/api/trades?limit=50&strategy=${encodeURIComponent(entryStrategyMode)}`);
+    const res = await fetch(API + '/api/trades?limit=50');
     const trades = await res.json();
     renderAllTrades(trades);
     renderPaperTrades(trades.slice(0, 15));
@@ -1027,152 +1225,43 @@ async function pollDhanConnection() {
   } catch(e) {}
   return { ok: false, msg: 'Connection check failed' };
 }
-
-function formatJournalMoney(value) {
-  const n = Number(value || 0);
-  const sign = n > 0 ? '+' : n < 0 ? '-' : '';
-  return `${sign}₹${Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
-}
-
-async function loadJournal() {
-  const monthInput = document.getElementById('journal-month');
-  if (monthInput && monthInput.value) journalMonth = monthInput.value;
-  if (monthInput && !monthInput.value) monthInput.value = journalMonth;
-  try {
-    const res = await fetch(API + `/api/journal?month=${encodeURIComponent(journalMonth)}`);
-    const data = await res.json();
-    if (!data.ok) return;
-    journalMonth = data.month;
-    if (monthInput) monthInput.value = journalMonth;
-    const summary = data.summary || {};
-    const pnl = Number(summary.pnl || 0);
-    const pnlEl = document.getElementById('journal-pnl');
-    pnlEl.textContent = formatJournalMoney(pnl);
-    pnlEl.className = 'mini-stat-value ' + pnlClass(pnl);
-    document.getElementById('journal-trades').textContent = summary.exits || 0;
-    document.getElementById('journal-win-rate').textContent = `${summary.win_rate || 0}%`;
-    const scalpDays = (data.days || []).reduce((sum, d) => sum + Number(d.scalp_5s || 0), 0);
-    const normalDays = (data.days || []).reduce((sum, d) => sum + Number(d.normal || 0), 0);
-    document.getElementById('journal-log-mix').textContent = `${scalpDays} / ${normalDays}`;
-    document.getElementById('journal-subtitle').textContent = `${data.month_label} journal from CSV`;
-
-    const weekdays = ['MON','TUE','WED','THU','FRI','SAT','SUN'];
-    const calendar = document.getElementById('journal-calendar');
-    const blanks = Array.from({ length: data.start_weekday || 0 }, () => '<div class="journal-day empty"></div>').join('');
-    const weekdayRow = weekdays.map(d => `<div class="journal-weekday">${d}</div>`).join('');
-    const days = (data.days || []).map(d => {
-      const dayPnl = Number(d.pnl || 0);
-      const cls = dayPnl > 0 ? 'win' : dayPnl < 0 ? 'loss' : 'flat';
-      const trades = Number(d.closed_trades || d.exits || 0);
-      return `<div class="journal-day ${cls}">
-        <div class="journal-date">${d.day}</div>
-        <div>
-          <div class="journal-pnl">${trades ? formatJournalMoney(dayPnl) : '--'}</div>
-          <div class="journal-detail">${trades} trades<br>${d.wins || 0}W / ${d.losses || 0}L</div>
-        </div>
-      </div>`;
-    }).join('');
-    calendar.innerHTML = weekdayRow + blanks + days;
-
-    const recent = document.getElementById('journal-recent');
-    const recentTrades = data.recent_trades || [];
-    recent.innerHTML = recentTrades.slice(0, 6).map(t => {
-      const pnlText = String(t.type).toUpperCase() === 'EXIT' ? formatJournalMoney(t.pnl) : 'Entry';
-      const dt = new Date(t.timestamp).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
-      const source = t.journal_source === 'scalp_5s' ? '5s' : (t.timeframe || '3/5m');
-      return `<div class="journal-trade">
-        <span>${dt} · ${source} · ${t.option_type || '--'} ${t.strike || ''}</span>
-        <span class="${pnlClass(Number(t.pnl || 0))}">${pnlText}</span>
-      </div>`;
-    }).join('') || '<div style="font-size:12px;color:var(--text2)">No trades in this month yet</div>';
-  } catch(e) {
-    document.getElementById('journal-subtitle').textContent = `Journal unavailable: ${e?.message || e}`;
-  }
-}
-
-function changeJournalMonth(delta) {
-  const [year, month] = journalMonth.split('-').map(Number);
-  const dt = new Date(year, month - 1 + delta, 1);
-  journalMonth = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
-  const input = document.getElementById('journal-month');
-  if (input) input.value = journalMonth;
-  loadJournal();
-}
-
 async function loadAtmData() {
-  try {
-    const res = await fetch(API + '/api/data/atm?limit=100');
-    const data = await res.json();
-    if (!data.ok) {
-      document.getElementById('atm-meta').textContent = data.msg || 'No ATM data available';
-      return;
-    }
-    initAtmChart();
-    const rows = data.rows || [];
-    const candles = rows.map(r => ({
-      time: Math.floor(new Date(r.timestamp.replace(' ', 'T')).getTime() / 1000),
-      open: Number(r.open),
-      high: Number(r.high),
-      low: Number(r.low),
-      close: Number(r.close),
-    }));
-    if (atmCandleSeries && atmChart) {
-      atmCandleSeries.setData(candles);
-      atmChart.timeScale().fitContent();
-    }
-
-    document.getElementById('atm-row-count').textContent = data.count || rows.length;
-    document.getElementById('atm-last-close').textContent = data.latest ? Number(data.latest.close).toFixed(2) : 'â€”';
-    document.getElementById('atm-last-strike').textContent = data.latest?.atm_strike ?? 'â€”';
-    document.getElementById('atm-source-file').textContent = (data.file || '').split(/[\\/]/).slice(-2).join('/');
-    document.getElementById('atm-meta').textContent = data.latest
-      ? `Latest stored bar: ${data.latest.timestamp}`
-      : 'No stored bars available';
-
-    const tableRows = rows.slice(-20).reverse();
-    document.getElementById('atm-table-body').innerHTML = tableRows.map(r => `
-      <tr>
-        <td style="color:#8b949e">${r.timestamp}</td>
-        <td>${Number(r.open).toFixed(2)}</td>
-        <td>${Number(r.high).toFixed(2)}</td>
-        <td>${Number(r.low).toFixed(2)}</td>
-        <td>${Number(r.close).toFixed(2)}</td>
-        <td>${r.atm_strike ?? 'â€”'}</td>
-      </tr>
-    `).join('');
-  } catch(e) {
-    document.getElementById('atm-meta').textContent = 'Failed to load stored ATM data';
-  }
+  return refreshStoredDataPanel();
 }
 
 async function refreshStoredDataPanel() {
   try {
-    const res = await fetch(API + `/api/data/atm?limit=100&page=${atmDataPage}&page_size=${atmPageSize}`);
-    const data = await res.json();
+    const tradesPromise = fetch(API + '/api/trades?limit=5000').then(r => r.json()).catch(() => []);
+    const atmPromise = fetch(API + `/api/data/atm?limit=100&page=${atmDataPage}&page_size=${atmPageSize}`).then(r => r.json()).catch(() => null);
+
+    const trades = await tradesPromise;
+    journalTrades = Array.isArray(trades) ? trades : [];
+    renderJournalDashboard(journalTrades);
+
+    const data = await atmPromise;
+    if (!data) {
+      document.getElementById('atm-meta').textContent = 'Failed to load stored ATM data';
+      return;
+    }
     if (!data.ok) {
       document.getElementById('atm-meta').textContent = data.msg || 'No ATM data available';
       return;
     }
+
     const rows = data.rows || [];
     const pageRows = data.page_rows || rows.slice(-atmPageSize);
     const pager = data.pagination || { page: atmDataPage, total_pages: 1, has_prev: false, has_next: false, total_rows: data.count || rows.length };
     atmDataPage = pager.page || atmDataPage;
-    document.getElementById('atm-row-count').textContent = pager.total_rows || data.count || rows.length;
-    document.getElementById('atm-last-close').textContent = data.latest ? Number(data.latest.close).toFixed(2) : '--';
-    document.getElementById('atm-last-strike').textContent = data.latest?.atm_strike ?? '--';
-    document.getElementById('atm-source-file').textContent = (data.file || '').split(/[\\/]/).slice(-2).join('/');
-      const latestCe = data.latest?.ce_close != null ? Number(data.latest.ce_close).toFixed(2) : 'NA';
-      const latestPe = data.latest?.pe_close != null ? Number(data.latest.pe_close).toFixed(2) : 'NA';
-      document.getElementById('atm-meta').textContent = data.latest
-        ? `Latest stored bar: ${data.latest.timestamp} | CE ${data.latest.ce_symbol || '--'}: ${latestCe} | PE ${data.latest.pe_symbol || '--'}: ${latestPe}`
-        : 'No stored bars available';
-      updateOptionCharts(rows, data.latest);
 
-      document.getElementById('atm-page-info').textContent = `Page ${pager.page || 1} of ${pager.total_pages || 1}`;
-      document.getElementById('atm-prev-page').disabled = !pager.has_prev;
-      document.getElementById('atm-next-page').disabled = !pager.has_next;
+    document.getElementById('atm-meta').textContent = data.latest
+      ? `Latest stored bar: ${data.latest.timestamp} | CE ${data.latest.ce_symbol || '--'}: ${data.latest.ce_close != null ? Number(data.latest.ce_close).toFixed(2) : 'NA'} | PE ${data.latest.pe_symbol || '--'}: ${data.latest.pe_close != null ? Number(data.latest.pe_close).toFixed(2) : 'NA'}`
+      : 'No stored bars available';
 
-      const tableRows = pageRows.slice().reverse();
+    document.getElementById('atm-page-info').textContent = `Page ${pager.page || 1} of ${pager.total_pages || 1}`;
+    document.getElementById('atm-prev-page').disabled = !pager.has_prev;
+    document.getElementById('atm-next-page').disabled = !pager.has_next;
+
+    const tableRows = pageRows.slice().reverse();
     document.getElementById('atm-table-body').innerHTML = tableRows.map(r => `
       <tr>
         <td style="color:#8b949e">${r.timestamp}</td>
@@ -1184,29 +1273,10 @@ async function refreshStoredDataPanel() {
         <td>${r.pe_close != null ? Number(r.pe_close).toFixed(2) : '--'}</td>
       </tr>
     `).join('');
-
-    try {
-      initAtmChart();
-      const candles = rows.map(r => ({
-        time: Math.floor(new Date(r.timestamp.replace(' ', 'T')).getTime() / 1000),
-        open: Number(r.open),
-        high: Number(r.high),
-        low: Number(r.low),
-        close: Number(r.close),
-      }));
-      if (atmCandleSeries && atmChart) {
-        atmCandleSeries.setData(candles);
-        atmChart.timeScale().fitContent();
-      }
-    } catch (chartError) {
-      document.getElementById('atm-meta').textContent += ' | Chart unavailable, table is shown below.';
-    }
   } catch(e) {
     document.getElementById('atm-meta').textContent = `Failed to load stored ATM data: ${e?.message || e}`;
   }
 }
-
-loadAtmData = refreshStoredDataPanel;
 
 function changeAtmPage(delta) {
   atmDataPage = Math.max(1, atmDataPage + delta);
@@ -1258,9 +1328,10 @@ function updateDashboard(s) {
   updateSigBadge('dash-rsi-sig', sig.rsi?.signal, sig.rsi?.value != null ? 'RSI ' + sig.rsi.value.toFixed(1) : null);
   updateSigBadge('dash-ma-sig', sig.ma?.signal);
   updateSigBadge('dash-pb-sig', sig.pullback?.signal);
+  updateSigBadge('dash-scalp-sig', sig.scalping?.signal);
   const dc = document.getElementById('dash-combined');
   const decisionSignal = sig.selected ?? sig.combined;
-  const decisionSource = sig.selected_source === 'ema_5_39' ? 'EMA' : sig.selected_source === 'scalp_5s' ? '5s Scalp' : sig.selected_source === 'pullback' ? 'Pullback' : 'Classic';
+  const decisionSource = sig.selected_source === 'pullback' ? 'Pullback' : sig.selected_source === 'scalping' ? 'Scalping' : 'Classic';
   dc.textContent = `${sigLabel(decisionSignal, 'combined')} (${decisionSource})`;
   dc.style.color = decisionSignal === 'bullish' ? '#3fb950' : decisionSignal === 'bearish' ? '#f85149' : '#8b949e';
 
@@ -1342,7 +1413,7 @@ function updatePaperPanel(s) {
       </div>
       <div class="pos-row"><span class="pos-key">Entry price</span><span class="pos-val">₹${p.entry_price}</span></div>
       <div class="pos-row"><span class="pos-key">Current price</span><span class="pos-val">₹${(p.current_price || p.entry_price).toFixed(2)}</span></div>
-      <div class="pos-row"><span class="pos-key">Lots / Qty</span><span class="pos-val">${formatLotsQty(p)}</span></div>
+      <div class="pos-row"><span class="pos-key">Qty</span><span class="pos-val">${p.qty}</span></div>
       <div class="pos-row"><span class="pos-key">P&L source</span><span class="pos-val">${pnlSource}${refreshedAt ? ' @ ' + refreshedAt : ''}</span></div>
       <div class="pos-row" style="border:none"><span class="pos-key">Unrealized P&L</span><span class="pos-val ${pnlClass(unreal)}">${fmtRs(unreal)}</span></div>
     </div>`;
@@ -1369,32 +1440,14 @@ function updateSignalPanel(s) {
 
   const sc = document.getElementById('s-combined');
   const decisionSignal = sig.selected ?? sig.combined;
-  const decisionSource = sig.selected_source === 'ema_5_39' ? 'EMA' : sig.selected_source === 'scalp_5s' ? '5s Scalp' : sig.selected_source === 'pullback' ? 'Pullback' : 'Classic';
   sc.textContent = sigLabel(decisionSignal, 'combined');
   sc.style.color = decisionSignal === 'bullish' ? '#3fb950' : decisionSignal === 'bearish' ? '#f85149' : '#8b949e';
-  const emaStrategy = sig.ema_5_39 || {};
-  const scalpStrategy = sig.scalp_5s || {};
-  const info = document.getElementById('s-logic-info');
-  if (info) {
-    info.textContent = decisionSource === '5s Scalp'
-      ? `${decisionSource}: ${scalpStrategy.reason || 'waiting for live ticks'}`
-      : decisionSource === 'EMA'
-      ? `${decisionSource}: ${emaStrategy.reason || 'waiting for 3-minute candles'}`
-      : `Logic: ${sig.strategy_mode || 'classic'}`;
-  }
 }
 
 function reasonColor(reason) {
   if (reason && reason.includes('Target hit')) return '#3fb950';  // green
   if (reason && reason.includes('Stop loss')) return '#f85149';  // red
   return '#8b949e';  // default gray
-}
-
-function formatLotsQty(t) {
-  const qty = Number(t.qty || 0);
-  const lotSize = Number(t.lot_size || 65);
-  const lots = Number(t.lots || (lotSize > 0 ? Math.floor(qty / lotSize) : 0));
-  return `${lots} lot${lots === 1 ? '' : 's'} / ${qty} qty`;
 }
 
 function renderPaperTrades(trades) {
@@ -1409,7 +1462,7 @@ function renderPaperTrades(trades) {
       <td>${t.strike}</td>
       <td>₹${t.entry_price}</td>
       <td>${t.exit_price != null ? '₹' + t.exit_price : '—'}</td>
-      <td>${formatLotsQty(t)}</td>
+      <td>${t.qty}</td>
       <td class="${pnlClass(t.pnl)}">${t.type === 'EXIT' ? fmtRs(t.pnl) : '—'}</td>
       <td style="color:${reasonColor(t.reason)};font-size:11px">${t.reason}</td>
     </tr>`;
@@ -1428,7 +1481,7 @@ function renderAllTrades(trades) {
       <td>${t.strike}</td>
       <td>₹${t.entry_price}</td>
       <td>${t.exit_price != null ? '₹' + t.exit_price : '—'}</td>
-      <td>${formatLotsQty(t)}</td>
+      <td>${t.qty}</td>
       <td class="${pnlClass(t.pnl)}">${t.type === 'EXIT' ? fmtRs(t.pnl) : '—'}</td>
       <td style="color:${reasonColor(t.reason)};font-size:11px">${t.reason}</td>
     </tr>`;
@@ -1472,7 +1525,7 @@ async function stopBot() {
   await pollTrades();
 }
 async function resetBot() {
-  if (!confirm('Reset bot state and paper P&L? Trade log will be kept.')) return;
+  if (!confirm('Reset all paper trading P&L and trades?')) return;
   await fetch(API + '/api/bot/reset', { method: 'POST' });
   paperPnlHistory = [0];
   updatePaperChart(0);
@@ -1491,7 +1544,7 @@ function setSigLogic(v) {
 }
 function setStrategyMode(v) {
   entryStrategyMode = v;
-  ['ema_5_39','scalp_5s','classic','pullback'].forEach(x => document.getElementById('tog-strategy-' + x)?.classList.toggle('active', x === v));
+  ['classic','pullback','scalping'].forEach(x => document.getElementById('tog-strategy-' + x)?.classList.toggle('active', x === v));
 }
 async function loadConfig() {
   const res = await fetch(API + '/api/config');
@@ -1507,41 +1560,43 @@ async function loadConfig() {
   document.getElementById('v-tsl').textContent = `${document.getElementById('cfg-tsl').value}%`;
   document.getElementById('cfg-mdl').value = cfg.max_daily_loss_pct ?? 10;
   document.getElementById('v-mdl').textContent = `${document.getElementById('cfg-mdl').value}%`;
-  document.getElementById('cfg-scalp-sl').value = cfg.scalp_stop_loss_pct ?? 2;
-  document.getElementById('v-scalp-sl').textContent = `${parseFloat(document.getElementById('cfg-scalp-sl').value).toFixed(1)}%`;
-  document.getElementById('cfg-scalp-tp').value = cfg.scalp_take_profit_pct ?? 7;
-  document.getElementById('v-scalp-tp').textContent = `${parseFloat(document.getElementById('cfg-scalp-tp').value).toFixed(1)}%`;
-  document.getElementById('cfg-scalp-be').value = cfg.scalp_breakeven_pct ?? 3;
-  document.getElementById('v-scalp-be').textContent = `${parseFloat(document.getElementById('cfg-scalp-be').value).toFixed(1)}%`;
+  document.getElementById('cfg-scp-sl').value = cfg.scalping_sl_pct ?? 2;
+  document.getElementById('v-scp-sl').textContent = `${document.getElementById('cfg-scp-sl').value}%`;
+  document.getElementById('cfg-scp-tp').value = cfg.scalping_tp_pct ?? 7;
+  document.getElementById('v-scp-tp').textContent = `${document.getElementById('cfg-scp-tp').value}%`;
+  document.getElementById('cfg-scp-tsl').value = cfg.scalping_trailing_sl_pct ?? 1;
+  document.getElementById('v-scp-tsl').textContent = `${document.getElementById('cfg-scp-tsl').value}%`;
   document.getElementById('cfg-bo').value = cfg.breakout_bars ?? 20;
   document.getElementById('v-bo').textContent = document.getElementById('cfg-bo').value;
   document.getElementById('cfg-pb-lookback').value = cfg.pullback_lookback_bars ?? 6;
   document.getElementById('v-pb-lookback').textContent = document.getElementById('cfg-pb-lookback').value;
   document.getElementById('cfg-pb-buffer').value = cfg.pullback_ema_buffer_pct ?? 0.5;
   document.getElementById('v-pb-buffer').textContent = `${parseFloat(document.getElementById('cfg-pb-buffer').value).toFixed(1)}%`;
+  document.getElementById('cfg-scp-lookback').value = cfg.scalping_lookback_bars ?? 4;
+  document.getElementById('v-scp-lookback').textContent = document.getElementById('cfg-scp-lookback').value;
+  document.getElementById('cfg-scp-buffer').value = cfg.scalping_ema_buffer_pct ?? 0.25;
+  document.getElementById('v-scp-buffer').textContent = `${parseFloat(document.getElementById('cfg-scp-buffer').value).toFixed(2)}%`;
   document.getElementById('cfg-rsi-ob').value = cfg.rsi_overbought ?? 70;
   document.getElementById('v-rsi-ob').textContent = document.getElementById('cfg-rsi-ob').value;
   document.getElementById('cfg-rsi-os').value = cfg.rsi_oversold ?? 30;
   document.getElementById('v-rsi-os').textContent = document.getElementById('cfg-rsi-os').value;
-  document.getElementById('cfg-ma-fast').value = cfg.ma_fast ?? 5;
+  document.getElementById('cfg-ma-fast').value = cfg.ma_fast ?? 9;
   document.getElementById('v-ma-fast').textContent = document.getElementById('cfg-ma-fast').value;
-  document.getElementById('cfg-ma-slow').value = cfg.ma_slow ?? 39;
+  document.getElementById('cfg-ma-slow').value = cfg.ma_slow ?? 21;
   document.getElementById('v-ma-slow').textContent = document.getElementById('cfg-ma-slow').value;
-  document.getElementById('cfg-scalp-momentum').value = cfg.scalp_momentum_points ?? 12;
-  document.getElementById('v-scalp-momentum').textContent = document.getElementById('cfg-scalp-momentum').value;
-  document.getElementById('cfg-scalp-min-trend').value = cfg.scalp_min_trend_points ?? 0.5;
-  document.getElementById('v-scalp-min-trend').textContent = parseFloat(document.getElementById('cfg-scalp-min-trend').value).toFixed(1);
-  document.getElementById('cfg-scalp-continuous').checked = cfg.scalp_continuous_mode ?? true;
   document.getElementById('cfg-use-bo').checked = cfg.use_breakout ?? true;
   document.getElementById('cfg-use-rsi').checked = cfg.use_rsi ?? true;
   document.getElementById('cfg-use-ma').checked = cfg.use_ma ?? true;
   document.getElementById('cfg-entry-start').value = cfg.entry_start || '09:35';
   document.getElementById('cfg-entry-end').value = cfg.entry_end || '14:30';
   document.getElementById('cfg-force-exit').value = cfg.force_exit || '15:15';
-  document.getElementById('cfg-candle').value = cfg.candle_interval ?? 3;
+  document.getElementById('cfg-candle').value = cfg.candle_interval ?? 5;
   setOptType(cfg.option_type || 'AUTO');
   setSigLogic(cfg.signal_logic || '2of3');
-  setStrategyMode(cfg.strategy_mode || 'ema_5_39');
+  setStrategyMode(cfg.strategy_mode || 'classic');
+  if ((cfg.strategy_mode || 'classic').toLowerCase() === 'scalping') {
+    switchPanel('strategy');
+  }
 }
 async function saveConfig() {
   const cfg = {
@@ -1552,23 +1607,19 @@ async function saveConfig() {
     sl_pct: parseInt(document.getElementById('cfg-sl').value),
     tp_pct: parseInt(document.getElementById('cfg-tp').value),
     trailing_sl_pct: parseFloat(document.getElementById('cfg-tsl').value),
+    scalping_sl_pct: parseFloat(document.getElementById('cfg-scp-sl').value),
+    scalping_tp_pct: parseFloat(document.getElementById('cfg-scp-tp').value),
+    scalping_trailing_sl_pct: parseFloat(document.getElementById('cfg-scp-tsl').value),
     max_daily_loss_pct: parseInt(document.getElementById('cfg-mdl').value),
-    scalp_stop_loss_pct: parseFloat(document.getElementById('cfg-scalp-sl').value),
-    scalp_take_profit_pct: parseFloat(document.getElementById('cfg-scalp-tp').value),
-    scalp_trailing_sl_pct: 1,
-    scalp_breakeven_pct: parseFloat(document.getElementById('cfg-scalp-be').value),
     breakout_bars: parseInt(document.getElementById('cfg-bo').value),
     pullback_lookback_bars: parseInt(document.getElementById('cfg-pb-lookback').value),
     pullback_ema_buffer_pct: parseFloat(document.getElementById('cfg-pb-buffer').value),
+    scalping_lookback_bars: parseInt(document.getElementById('cfg-scp-lookback').value),
+    scalping_ema_buffer_pct: parseFloat(document.getElementById('cfg-scp-buffer').value),
     rsi_overbought: parseInt(document.getElementById('cfg-rsi-ob').value),
     rsi_oversold: parseInt(document.getElementById('cfg-rsi-os').value),
     ma_fast: parseInt(document.getElementById('cfg-ma-fast').value),
     ma_slow: parseInt(document.getElementById('cfg-ma-slow').value),
-    scalp_lookback_ticks: 6,
-    scalp_confirm_ticks: 3,
-    scalp_continuous_mode: document.getElementById('cfg-scalp-continuous').checked,
-    scalp_min_trend_points: parseFloat(document.getElementById('cfg-scalp-min-trend').value),
-    scalp_momentum_points: parseFloat(document.getElementById('cfg-scalp-momentum').value),
     use_breakout: document.getElementById('cfg-use-bo').checked,
     use_rsi: document.getElementById('cfg-use-rsi').checked,
     use_ma: document.getElementById('cfg-use-ma').checked,
@@ -1614,34 +1665,7 @@ async function runBacktest() {
     capital: parseInt(document.getElementById('bt-cap').value),
     brokerage: parseInt(document.getElementById('bt-brok').value),
     from_date: document.getElementById('bt-from').value,
-    to_date: document.getElementById('bt-to').value,
-    strike_type: document.getElementById('cfg-strike').value,
-    candle_interval: parseInt(document.getElementById('cfg-candle').value),
-    strategy_mode: entryStrategyMode,
-    signal_logic: sigLogic,
-    sl_pct: parseInt(document.getElementById('cfg-sl').value),
-    tp_pct: parseInt(document.getElementById('cfg-tp').value),
-    trailing_sl_pct: parseFloat(document.getElementById('cfg-tsl').value),
-    max_daily_loss_pct: parseInt(document.getElementById('cfg-mdl').value),
-    scalp_stop_loss_pct: parseFloat(document.getElementById('cfg-scalp-sl').value),
-    scalp_take_profit_pct: parseFloat(document.getElementById('cfg-scalp-tp').value),
-    scalp_trailing_sl_pct: 1,
-    scalp_breakeven_pct: parseFloat(document.getElementById('cfg-scalp-be').value),
-    ma_fast: parseInt(document.getElementById('cfg-ma-fast').value),
-    ma_slow: parseInt(document.getElementById('cfg-ma-slow').value),
-    scalp_lookback_ticks: 6,
-    scalp_confirm_ticks: 3,
-    scalp_continuous_mode: document.getElementById('cfg-scalp-continuous').checked,
-    scalp_min_trend_points: parseFloat(document.getElementById('cfg-scalp-min-trend').value),
-    scalp_momentum_points: parseFloat(document.getElementById('cfg-scalp-momentum').value),
-    breakout_bars: parseInt(document.getElementById('cfg-bo').value),
-    pullback_lookback_bars: parseInt(document.getElementById('cfg-pb-lookback').value),
-    pullback_ema_buffer_pct: parseFloat(document.getElementById('cfg-pb-buffer').value),
-    rsi_overbought: parseInt(document.getElementById('cfg-rsi-ob').value),
-    rsi_oversold: parseInt(document.getElementById('cfg-rsi-os').value),
-    use_breakout: document.getElementById('cfg-use-bo').checked,
-    use_rsi: document.getElementById('cfg-use-rsi').checked,
-    use_ma: document.getElementById('cfg-use-ma').checked
+    to_date: document.getElementById('bt-to').value
   };
   const res = await fetch(API + '/api/backtest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) });
   const bt = await res.json();
@@ -1742,18 +1766,16 @@ function copyBotCode() {
 
 // ── Init ──
 window.onload = () => {
-  initPriceChart(); initSignalChart(); initPaperChart(); initOptionCharts(); initAtmChart();
+  initPriceChart(); initSignalChart(); initPaperChart(); initOptionCharts();
   syncTradeModeControls();
   loadConfig();
   pollState(); pollTrades();
   pollDhanConnection();
   loadAtmData();
-  loadJournal();
-  setInterval(pollState, 5000);
+  setInterval(pollState, 10000);
   setInterval(pollTrades, 5000);
   setInterval(pollDhanConnection, 15000);
   setInterval(loadAtmData, 15000);
-  setInterval(loadJournal, 15000);
 };
 </script>
 </body>

@@ -1,53 +1,126 @@
 # Nifty Options Bot
 
-This project is a local web app that watches NIFTY market data, creates trading signals, and shows them in a dashboard.
+This is a local web server for a NIFTY options trading bot.
 
-Think of it like this:
+In simple words: the bot watches market data, checks a few trading rules, decides whether the market looks bullish, bearish, or neutral, and shows everything on a browser dashboard.
 
-- The bot is the "brain".
-- The dashboard is the "face".
-- The CSV/data files are the "memory".
-- Dhan is the "broker connection".
+Think of it like a school student doing homework:
 
-If you are in school, imagine a student who:
+1. The student reads the question. The bot reads market prices.
+2. The student checks formulas. The bot checks RSI, moving averages, breakout, and pullback rules.
+3. The student writes an answer. The bot writes a signal like `bullish`, `bearish`, or `neutral`.
+4. The teacher checks the notebook later. You check the dashboard, trade log, and backtest results.
 
-1. looks at the market every few minutes,
-2. checks a few rules,
-3. decides "up", "down", or "wait",
-4. writes everything in a notebook.
+The dashboard runs at:
 
-That is basically what this bot does.
+```text
+http://127.0.0.1:5000
+```
 
-## What the Bot Does
+## What This Bot Does
 
-- Reads NIFTY price data
-- Builds signals using RSI, moving averages, and breakout logic
-- Shows the result on a dashboard at `http://127.0.0.1:5000`
-- Supports paper mode and real mode in the UI
-- Stores config, market data, and trade logs on disk
-- Runs historical backtests using stored archive data
+- Runs a Flask web server.
+- Shows a browser dashboard.
+- Stores settings in `data/config.json`.
+- Reads and saves market data CSV files under `data/`.
+- Uses Dhan API credentials when live Dhan data or live orders are enabled.
+- Supports paper mode for testing without real broker orders.
+- Supports live mode, but only use it after testing carefully.
+- Runs backtests from stored option archive data.
+- Has helper PowerShell scripts to start, stop, and schedule the server on Windows.
 
-## Simple Architecture
+## Bot Architecture, Explained Simply
 
-There are 4 main parts:
+The project has four big parts.
 
-1. `nifty_bot/app.py`
-   This is the main backend. It runs the Flask server, handles APIs, runs the bot loop, and calculates signals.
+### 1. Backend Brain
 
-2. `nifty_bot/templates/index.html`
-   This is the frontend dashboard. It shows prices, trades, config, backtests, and the paper/real mode toggle.
+File:
 
-3. `data/`
-   This folder stores your real working data:
-   - `config.json` for settings
-   - market CSV files
-   - Dhan security master and option archives
+```text
+nifty_bot/app.py
+```
 
-4. `automation/`
-   This folder stores helper scripts:
-   - start/stop server scripts
-   - Windows Task Scheduler registration scripts
-   - Dhan token helper scripts
+This is the main brain of the bot.
+
+It does these jobs:
+
+- Starts the Flask server.
+- Creates API endpoints for the dashboard.
+- Loads and saves config.
+- Connects to Dhan when credentials are present.
+- Collects market data.
+- Calculates trading signals.
+- Runs paper/live bot logic.
+- Runs backtests.
+- Saves trade logs.
+
+If the project was a human body, this file would be the brain.
+
+### 2. Frontend Face
+
+File:
+
+```text
+nifty_bot/templates/index.html
+```
+
+This is the dashboard you see in the browser.
+
+It shows:
+
+- Current bot status.
+- Paper/live mode.
+- NIFTY price.
+- Signals.
+- Open position.
+- Trades.
+- Config fields.
+- Backtest controls and results.
+- Dhan connection status.
+
+If `app.py` is the brain, this file is the face and control panel.
+
+### 3. Data Memory
+
+Folder:
+
+```text
+data/
+```
+
+This folder is created and used by the app.
+
+It can contain:
+
+- `config.json` for bot settings.
+- `nifty_spot_5m.csv` for 5-minute NIFTY spot data.
+- `nifty_atm_5m.csv` for ATM option data.
+- `nifty_50_daily.csv` for daily historical data.
+- `dhan/security_id_list.csv` for Dhan instrument mapping.
+- `dhan/options/` for archived option candles.
+
+This folder is like the bot's notebook.
+
+### 4. Automation Helpers
+
+Folder:
+
+```text
+automation/
+```
+
+This folder has Windows PowerShell scripts for common work.
+
+Important scripts:
+
+- `start_nifty_server.ps1` starts the server in the background.
+- `stop_nifty_server.ps1` stops the background server.
+- `register_nifty_schedule.ps1` registers scheduled start/stop tasks.
+- `generate_dhan_token.ps1` and `.py` help with Dhan token generation.
+- `renew_dhan_token.ps1` and `.py` help with Dhan token renewal.
+
+These scripts are like buttons that do repeated work for you.
 
 ## Project Structure
 
@@ -58,242 +131,367 @@ nifty_options_bot/
 |   |-- stop_nifty_server.ps1
 |   |-- register_nifty_schedule.ps1
 |   |-- generate_dhan_token.py
+|   |-- generate_dhan_token.ps1
 |   |-- renew_dhan_token.py
-|
-|-- data/
-|   |-- config.json
-|   |-- nifty_spot_5m.csv
-|   |-- nifty_atm_5m.csv
-|   `-- dhan/
-|
-|-- logs/
+|   `-- renew_dhan_token.ps1
 |
 |-- nifty_bot/
 |   |-- app.py
 |   |-- requirements.txt
+|   |-- README.md
 |   `-- templates/
 |       `-- index.html
+|
+|-- data/
+|   |-- config.json
+|   `-- dhan/
+|
+|-- logs/
+|   `-- trades.json
 |
 |-- .gitignore
 `-- README.md
 ```
 
-## How the Bot Thinks
+Note: `data/` and `logs/` may not exist on a fresh clone. The app creates required folders when it starts.
 
-The bot checks these signal families:
+## How the Signal Logic Works
 
-- RSI
-  - tells whether price looks too hot or too cold
-- EMA / moving average crossover
-  - tells whether short-term price is above or below longer-term trend
-- Breakout
-  - tells whether price is breaking above highs or below lows
+The bot checks market rules.
 
-Then it combines them and gives one final answer:
+Main rule types:
 
-- `bullish`
-- `bearish`
-- `neutral`
+- RSI: checks if price looks too high or too low.
+- Moving average: checks short trend versus long trend.
+- Breakout: checks if price breaks above recent high or below recent low.
+- Pullback: checks if price returns near trend after moving away.
 
-## Paper Mode vs Real Mode
+Then the bot combines signals and chooses a final direction:
 
-- Paper mode:
-  Uses stored/simulated behavior for testing logic without placing real broker orders.
+- `bullish`: market looks upward.
+- `bearish`: market looks downward.
+- `neutral`: market is unclear, so wait.
 
-- Real mode:
-  Uses the live Dhan data path in the app.
+## Paper Mode vs Live Mode
 
-Important:
-- The UI now has a mode toggle.
-- Real trading should only be used after you fully verify Dhan setup, token flow, and order logic.
+### Paper Mode
 
-## Setup on a New System
+Paper mode is practice mode.
 
-### 1. Install Python
+It lets you test the bot without placing real broker orders. Use this first.
 
-Install Python 3.11+ from the official Python website.
+### Live Mode
 
-During install on Windows, enable:
+Live mode can use Dhan and real broker actions.
 
-- `Add Python to PATH`
+Only use live mode after:
 
-### 2. Clone the Repository
+- The dashboard works.
+- Dhan connection works.
+- Backtests make sense.
+- Paper mode behavior looks correct.
+- You understand the risk settings.
 
-```powershell
-git clone https://github.com/karthikbudihal93/Algo_Nifty.git
-cd Algo_Nifty
+Trading has financial risk. Do not run live mode casually.
+
+## Setup on a New Windows System
+
+### 1. Install Git
+
+Install Git for Windows:
+
+```text
+https://git-scm.com/download/win
 ```
 
-If your local folder name is different, use that folder instead.
+After installation, open PowerShell and check:
 
-### 3. Create a Virtual Environment
+```powershell
+git --version
+```
+
+### 2. Install Python
+
+Install Python 3.11 or newer:
+
+```text
+https://www.python.org/downloads/
+```
+
+During installation, tick:
+
+```text
+Add Python to PATH
+```
+
+Then check:
+
+```powershell
+python --version
+```
+
+### 3. Clone the Repository
+
+Choose a folder where you want the project. Example:
+
+```powershell
+cd C:\Users\Admin\Downloads
+git clone https://github.com/karthikbudihal93/Algo_Nifty.git nifty_options_bot
+cd nifty_options_bot
+```
+
+If your repository URL is different, replace the GitHub URL with the correct one.
+
+### 4. Create a Virtual Environment
+
+Run this from the project root:
 
 ```powershell
 python -m venv .venv
 ```
 
-### 4. Activate the Virtual Environment
+This creates a private Python environment for this bot.
 
-Windows PowerShell:
+### 5. Activate the Virtual Environment
 
-```powershell
-.venv\Scripts\Activate.ps1
-```
-
-Windows Command Prompt:
-
-```bat
-.venv\Scripts\activate.bat
-```
-
-### 5. Install Dependencies
+PowerShell:
 
 ```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+If PowerShell blocks the script, run this once:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+Then activate again:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+### 6. Install Python Packages
+
+Run:
+
+```powershell
+python -m pip install --upgrade pip
 pip install -r .\nifty_bot\requirements.txt
-pip install dhanhq requests yfinance pyotp
 ```
 
-## First Run
+## How to Run the Server
 
-From the repo root:
+Use this simple method first.
+
+From the project root:
 
 ```powershell
-cd C:\Users\Admin\Downloads\nifty_options_bot
-.venv\Scripts\Activate.ps1
+.\.venv\Scripts\Activate.ps1
 python .\nifty_bot\app.py
 ```
 
-Then open:
+Then open this in your browser:
 
 ```text
 http://127.0.0.1:5000
 ```
 
-## How to Pull Latest Code Later
+You can also use:
 
-If this repo already exists on your PC and you want the latest code:
-
-```powershell
-cd C:\Users\Admin\Downloads\nifty_options_bot
-git pull origin master
+```text
+http://localhost:5000
 ```
 
-Then run the server again:
+## How to Stop the Server
+
+If you started it with:
 
 ```powershell
-.venv\Scripts\Activate.ps1
 python .\nifty_bot\app.py
 ```
 
-## How to Run the Server with the Automation Scripts
+press:
 
-Start manually:
+```text
+Ctrl + C
+```
+
+in the same PowerShell window.
+
+## How to Pull Latest Code and Run Again
+
+If the project is already on your system, go to the project folder:
+
+```powershell
+cd C:\Users\Admin\Downloads\nifty_options_bot
+```
+
+Pull the latest code:
+
+```powershell
+git pull
+```
+
+Activate Python environment:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+Install any new packages:
+
+```powershell
+pip install -r .\nifty_bot\requirements.txt
+```
+
+Run the server:
+
+```powershell
+python .\nifty_bot\app.py
+```
+
+Open:
+
+```text
+http://127.0.0.1:5000
+```
+
+## Run with Automation Scripts
+
+The automation scripts expect `.venv` to exist in the project root.
+
+Start the server in the background:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\automation\start_nifty_server.ps1
 ```
 
-Stop manually:
+Stop the background server:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\automation\stop_nifty_server.ps1
 ```
 
-Register weekday schedule:
+Register scheduled start/stop tasks:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\automation\register_nifty_schedule.ps1
 ```
 
-Current schedule design:
-
-- Start at 8:00 AM on weekdays
-- Stop at 4:00 PM on weekdays
+The schedule script is for running the bot automatically on market days. Check the script before using it so you know the exact start and stop times.
 
 ## Dhan Setup
 
-You need:
+For Dhan connection, you need:
 
-- Dhan client ID
-- Dhan access token
+- Dhan client ID.
+- Dhan access token.
 
-These are stored in:
+You can enter these from the dashboard config section, or place them in:
 
-- `data/config.json`
+```text
+data/config.json
+```
 
-The app reads config from repo-root `data/config.json`, not from `nifty_bot/data/`.
+The app reads config from the repo root `data/config.json`.
 
-## About Access Token Regeneration
+The app also has token renewal helper logic and scripts, but keep brokerage credentials under your control. Test Dhan connection from the dashboard before using live mode.
 
-Use Dhan's official SDK/API flows only.
+## Useful API Endpoints
 
-There are 2 supported models:
+The browser dashboard uses these endpoints:
 
-1. OAuth / consent flow
-2. PIN + TOTP flow
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/` | Dashboard page |
+| GET | `/api/state` | Current bot state and signals |
+| GET | `/api/dhan/status` | Dhan connection/token status |
+| GET | `/api/data/atm` | ATM candle data |
+| GET | `/api/trades` | Trade log |
+| GET | `/api/config` | Current config |
+| POST | `/api/config` | Save config |
+| POST | `/api/test_connection` | Test Dhan connection |
+| POST | `/api/bot/start` | Start bot |
+| POST | `/api/bot/stop` | Stop bot |
+| POST | `/api/bot/reset` | Reset bot state/trades |
+| POST | `/api/backtest` | Run backtest |
+| GET | `/api/backtest/results` | Last backtest result |
 
-Important notes:
+## Safe First-Time Checklist
 
-- I am not using your brokerage secrets on your behalf.
-- A 1-minute token regeneration loop is not a good design for this bot.
-- Tokens should be refreshed only as required by Dhan's real expiry rules.
-- If you want unattended local generation, keep it on your own machine using official Dhan flows and your own rotated secrets.
+Follow this order on a new system:
 
-Existing helper scripts in `automation/` can be adapted for local token handling, but they should remain under your control.
-
-## Useful Files
-
-- [`nifty_bot/app.py`](C:\Users\Admin\Downloads\nifty_options_bot\nifty_bot\app.py)
-- [`nifty_bot/templates/index.html`](C:\Users\Admin\Downloads\nifty_options_bot\nifty_bot\templates\index.html)
-- [`data/config.json`](C:\Users\Admin\Downloads\nifty_options_bot\data\config.json)
-- [`automation/start_nifty_server.ps1`](C:\Users\Admin\Downloads\nifty_options_bot\automation\start_nifty_server.ps1)
-- [`automation/register_nifty_schedule.ps1`](C:\Users\Admin\Downloads\nifty_options_bot\automation\register_nifty_schedule.ps1)
-
-## Safe Order of Use
-
-If this is a fresh setup, follow this order:
-
-1. Clone repo
-2. Create `.venv`
-3. Install requirements
-4. Start server
-5. Open dashboard
-6. Test in paper mode
-7. Verify backtest and data screens
-8. Add Dhan credentials
-9. Only then think about real mode
+1. Install Git.
+2. Install Python.
+3. Clone the repo.
+4. Create `.venv`.
+5. Install requirements.
+6. Run the server.
+7. Open the dashboard.
+8. Use paper mode.
+9. Check config and signals.
+10. Run backtests.
+11. Add Dhan credentials.
+12. Test Dhan connection.
+13. Only then consider live mode.
 
 ## Troubleshooting
 
-### The dashboard does not open
+### Dashboard Does Not Open
 
 Check:
 
-- server is running
-- port `5000` is free
-- you started from the repo root or used the provided scripts
+- The server command is still running.
+- You opened `http://127.0.0.1:5000`.
+- Port `5000` is not already used by another program.
+- You installed requirements inside `.venv`.
 
-### Backtest fails
+### `python` Is Not Recognized
+
+Python is not on PATH.
+
+Fix:
+
+- Reinstall Python.
+- Tick `Add Python to PATH`.
+- Open a new PowerShell window.
+
+### Activation Script Is Blocked
+
+Run:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+Then:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+### Dhan Does Not Connect
 
 Check:
 
-- `data/dhan/` exists
-- archive CSV files exist
-- security master file exists in `data/dhan/security_id_list.csv`
+- `dhan_client_id`.
+- `dhan_access_token`.
+- Token expiry.
+- Dhan API access.
+- IP whitelist, if required by your Dhan setup.
 
-### Dhan is disconnected
+### Backtest Does Not Work
 
 Check:
 
-- client ID in `data/config.json`
-- access token in `data/config.json`
-- token expiry
-- IP whitelist in Dhan if required
+- `data/dhan/security_id_list.csv` exists.
+- Option archive files exist under `data/dhan/options/`.
+- Candle CSV files have valid date/time and price columns.
 
-## Final Warning
+## Important Warning
 
-This project can influence live trading decisions.
+This bot can affect trading decisions.
 
-Use paper mode first.
-Understand every setting before using real mode.
-Do not rely on automation you do not understand.
+Start in paper mode. Understand the settings. Do not use live mode until you know exactly what the bot is doing.

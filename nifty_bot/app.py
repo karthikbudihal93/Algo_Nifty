@@ -4,7 +4,7 @@ Run: python app.py
 """
 from flask import Flask, render_template, jsonify, request
 from flask_cors import CORS
-import threading, time, datetime, json, os, random, logging, base64, requests
+import threading, time, datetime, json, os, random, logging, base64, requests, csv
 from dhanhq import DhanContext, dhanhq
 import pandas as pd
 
@@ -49,26 +49,26 @@ bot_state = {
         "ma":  {"fast": 0.0, "slow": 0.0, "signal": "neutral"},
         "breakout": {"high": 0.0, "low": 0.0, "signal": "neutral"},
         "pullback": {"signal": "neutral", "lookback": 6, "ema_buffer_pct": 0.5, "recent_min": 0.0, "recent_max": 0.0},
-        "ema_5_39": {"signal": "neutral", "reason": "waiting", "trend": "neutral", "entry_type": None},
-        "scalp_5s": {"signal": "neutral", "reason": "waiting", "entry_type": None},
         "combined": "neutral",
         "selected": "neutral",
-        "selected_source": "ema_5_39",
-        "strategy_mode": "ema_5_39",
+        "selected_source": "classic",
+        "strategy_mode": "classic",
     },
     "last_update": None,
     "last_live_price_update": None,
     "last_daily_reset_date": None,
-    "last_entry_signal_key": None,
     "blocked_reason": None
 }
 
-trade_log   = []    # paper/live trades for 3/5-minute strategies
-scalp_trade_log = [] # paper/live trades for 5-second scalp strategy
+trade_log   = []    # paper/live trades
 bt_results  = {}    # last backtest result
 config      = {}    # strategy config
 dhan        = None  # Dhan API instance
 security_master_df = None
+option_master_df = None
+option_contract_index = {}
+nearest_expiry_cache = {}
+option_archive_cache = {}
 ltp_rate_limit_until = {}
 
 collector_state = {
@@ -88,23 +88,19 @@ last_dhan_token_renewal_attempt_at = 0.0
 config_mtime = None
 
 CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
-LOG_FILE    = os.path.join(LOGS_DIR, "trades.json")
-SCALP_LOG_FILE = os.path.join(LOGS_DIR, "trades_scalp_5s.json")
+TRADE_CSV_FILE = os.path.join(LOGS_DIR, "trades.csv")
+LEGACY_TRADE_JSON_FILE = os.path.join(LOGS_DIR, "trades.json")
 HISTORICAL_DATA_FILE = os.path.join(DATA_DIR, "nifty_50_daily.csv")
 DHAN_DATA_DIR = os.path.join(DATA_DIR, "dhan")
 DHAN_SECURITY_MASTER_FILE = os.path.join(DHAN_DATA_DIR, "security_id_list.csv")
-DHAN_SPOT_3M_FILE = os.path.join(DHAN_DATA_DIR, "nifty_spot_3m.csv")
-ATM_SPOT_3M_FILE = os.path.join(DHAN_DATA_DIR, "nifty_atm_3m.csv")
 DHAN_SPOT_5M_FILE = os.path.join(DHAN_DATA_DIR, "nifty_spot_5m.csv")
 ATM_SPOT_5M_FILE = os.path.join(DHAN_DATA_DIR, "nifty_atm_5m.csv")
 DHAN_OPTIONS_DIR = os.path.join(DHAN_DATA_DIR, "options")
-DATA_SPOT_3M_FILE = os.path.join(DATA_DIR, "nifty_spot_3m.csv")
-DATA_ATM_3M_FILE = os.path.join(DATA_DIR, "nifty_atm_3m.csv")
 DATA_SPOT_5M_FILE = os.path.join(DATA_DIR, "nifty_spot_5m.csv")
 DATA_ATM_5M_FILE = os.path.join(DATA_DIR, "nifty_atm_5m.csv")
-JOURNAL_DAILY_CSV_FILE = os.path.join(DATA_DIR, "trading_journal_daily.csv")
 DHAN_RENEW_URL = "https://api.dhan.co/v2/RenewToken"
 TOKEN_RENEWAL_BUFFER_SECONDS = 120
+MAX_DAILY_LOSS_PCT = 50
 
 DEFAULT_CONFIG = {
     "underlying": "NIFTY 50",
@@ -116,33 +112,26 @@ DEFAULT_CONFIG = {
     "sl_pct": 12,
     "tp_pct": 24,
     "trailing_sl_pct": 2,
-    "max_risk_per_trade_pct": 3,
     "max_daily_loss_pct": 10,
     "rsi_period": 14,
     "rsi_overbought": 65,
     "rsi_oversold": 35,
     "ma_fast": 5,
-    "ma_slow": 39,
+    "ma_slow": 20,
     "breakout_bars": 30,
-    "strategy_mode": "ema_5_39",
+    "strategy_mode": "classic",
     "pullback_lookback_bars": 6,
     "pullback_ema_buffer_pct": 0.5,
-    "min_ema_spread_pct": 0.5,
-    "scalp_tick_seconds": 5,
-    "scalp_continuous_mode": True,
-    "scalp_lookback_ticks": 6,
-    "scalp_confirm_ticks": 3,
-    "scalp_min_trend_points": 0.5,
-    "scalp_momentum_points": 12,
-    "scalp_breakeven_pct": 3,
-    "scalp_stop_loss_pct": 2,
-    "scalp_take_profit_pct": 7,
-    "scalp_trailing_sl_pct": 1,
+    "scalping_lookback_bars": 4,
+    "scalping_ema_buffer_pct": 0.25,
+    "scalping_sl_pct": 2,
+    "scalping_tp_pct": 7,
+    "scalping_trailing_sl_pct": 1,
     "signal_logic": "AND",
     "entry_start": "09:35",
     "entry_end": "14:30",
     "force_exit": "15:15",
-    "candle_interval": 3,
+    "candle_interval": 5,
     "use_breakout": True,
     "use_rsi": False,
     "use_ma": True,
@@ -172,15 +161,56 @@ def load_config():
         config.setdefault(key, value)
     if str(config.get("underlying", "")).upper().startswith("NIFTY"):
         config["lot_size"] = 65
-    config["candle_interval"] = normalize_candle_interval(config.get("candle_interval", 3))
     if "max_daily_loss_pct" not in config:
         legacy_abs = safe_float(config.get("max_daily_loss"))
         config["max_daily_loss_pct"] = 10 if legacy_abs is None else 10
     config.pop("max_daily_loss", None)
+    config["max_daily_loss_pct"] = min(MAX_DAILY_LOSS_PCT, max(0, int(safe_float(config.get("max_daily_loss_pct"), 10) or 10)))
+    config["sl_pct"] = max(0.0, safe_float(config.get("sl_pct", 12), 12.0) or 12.0)
+    config["tp_pct"] = max(0.0, safe_float(config.get("tp_pct", 24), 24.0) or 24.0)
+    config["trailing_sl_pct"] = max(0.0, safe_float(config.get("trailing_sl_pct", 2), 2.0) or 2.0)
+    config["scalping_sl_pct"] = max(0.0, safe_float(config.get("scalping_sl_pct", 2), 2.0) or 2.0)
+    config["scalping_tp_pct"] = max(0.0, safe_float(config.get("scalping_tp_pct", 7), 7.0) or 7.0)
+    config["scalping_trailing_sl_pct"] = max(0.0, safe_float(config.get("scalping_trailing_sl_pct", 1), 1.0) or 1.0)
     if config.get("dhan_access_token") and last_dhan_token_renewal_at == 0.0:
         last_dhan_token_renewal_at = time.time()
     if config.get("dhan_access_token") and last_dhan_token_renewal_attempt_at == 0.0:
         last_dhan_token_renewal_attempt_at = time.time()
+
+def normalize_percent_setting(value, default, minimum=0.0, maximum=None):
+    pct = safe_float(value, default)
+    if pct is None:
+        pct = default
+    pct = max(minimum, float(pct))
+    if maximum is not None:
+        pct = min(maximum, pct)
+    return round(pct, 2)
+
+def get_risk_profile(cfg=None, strategy_mode=None):
+    source = cfg or config
+    mode = str(strategy_mode or source.get("strategy_mode", "classic") or "classic").strip().lower()
+    if mode == "scalping":
+        return {
+            "strategy_mode": "scalping",
+            "sl_pct": normalize_percent_setting(source.get("scalping_sl_pct", 2), 2.0, 0.0, 100.0),
+            "tp_pct": normalize_percent_setting(source.get("scalping_tp_pct", 7), 7.0, 0.0, 500.0),
+            "trailing_sl_pct": normalize_percent_setting(source.get("scalping_trailing_sl_pct", 1), 1.0, 0.0, 100.0),
+        }
+    return {
+        "strategy_mode": mode,
+        "sl_pct": normalize_percent_setting(source.get("sl_pct", 12), 12.0, 0.0, 100.0),
+        "tp_pct": normalize_percent_setting(source.get("tp_pct", 24), 24.0, 0.0, 500.0),
+        "trailing_sl_pct": normalize_percent_setting(source.get("trailing_sl_pct", 2), 2.0, 0.0, 100.0),
+    }
+
+def apply_risk_profile(target, risk_profile):
+    if not isinstance(target, dict) or not isinstance(risk_profile, dict):
+        return target
+    target["strategy_mode"] = risk_profile.get("strategy_mode", target.get("strategy_mode"))
+    target["sl_pct"] = risk_profile.get("sl_pct", target.get("sl_pct"))
+    target["tp_pct"] = risk_profile.get("tp_pct", target.get("tp_pct"))
+    target["trailing_sl_pct"] = risk_profile.get("trailing_sl_pct", target.get("trailing_sl_pct"))
+    return target
 
 def save_config():
     global config_mtime
@@ -206,35 +236,57 @@ def reload_config_if_changed():
             last_dhan_token_renewal_attempt_at = time.time()
             logger.info("Reloaded updated Dhan credentials from config.json.")
 
-def is_scalp_strategy(strategy=None):
-    strategy_name = str(strategy if strategy is not None else config.get("strategy_mode", "")).lower()
-    return strategy_name in ("scalp_5s", "scalp", "5s_scalp")
+def _trade_cell_to_text(value):
+    if value is None:
+        return ""
+    if isinstance(value, (datetime.datetime, datetime.date)):
+        return value.isoformat()
+    try:
+        return json.dumps(value, ensure_ascii=False)
+    except TypeError:
+        return str(value)
 
-def get_strategy_trade_log(strategy=None):
-    return scalp_trade_log if is_scalp_strategy(strategy) else trade_log
+def _trade_cell_from_text(text):
+    if text in (None, ""):
+        return None
+    try:
+        return json.loads(text)
+    except Exception:
+        return text
 
-def get_strategy_log_file(strategy=None):
-    return SCALP_LOG_FILE if is_scalp_strategy(strategy) else LOG_FILE
+def _load_trade_rows_from_csv(path):
+    rows = []
+    with open(path, "r", newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            decoded = {}
+            for key, value in row.items():
+                decoded[key] = _trade_cell_from_text(value)
+            rows.append(decoded)
+    return rows
+
+def _trade_sort_key(entry):
+    return (
+        safe_float(entry.get("id"), 0) or 0,
+        str(entry.get("timestamp") or ""),
+    )
 
 def load_trades():
-    global trade_log, scalp_trade_log
-    if os.path.exists(LOG_FILE):
-        with open(LOG_FILE) as f:
+    global trade_log
+    if os.path.exists(TRADE_CSV_FILE):
+        trade_log = _load_trade_rows_from_csv(TRADE_CSV_FILE)
+    elif os.path.exists(LEGACY_TRADE_JSON_FILE):
+        with open(LEGACY_TRADE_JSON_FILE) as f:
             trade_log = json.load(f)
+        save_trades()
     else:
         trade_log = []
-    if os.path.exists(SCALP_LOG_FILE):
-        with open(SCALP_LOG_FILE) as f:
-            scalp_trade_log = json.load(f)
-    else:
-        scalp_trade_log = []
 
 def restore_bot_metrics_from_trades():
     initial_capital = config.get("initial_capital", 10000)
     today = datetime.date.today()
-    active_trade_log = get_strategy_trade_log()
 
-    realized_trades = [t for t in active_trade_log if str(t.get("type")) == "EXIT"]
+    realized_trades = [t for t in trade_log if str(t.get("type")) == "EXIT"]
     total_pnl = round(sum(safe_float(t.get("pnl"), 0.0) or 0.0 for t in realized_trades), 2)
     today_realized = [
         t for t in realized_trades
@@ -251,8 +303,7 @@ def restore_bot_metrics_from_trades():
 
 def refresh_daily_metrics_from_trades(today=None):
     today = today or datetime.date.today()
-    active_trade_log = get_strategy_trade_log()
-    realized_trades = [t for t in active_trade_log if str(t.get("type")) == "EXIT"]
+    realized_trades = [t for t in trade_log if str(t.get("type")) == "EXIT"]
     today_realized = [
         t for t in realized_trades
         if parse_iso_date(str(t.get("timestamp", ""))[:10], fallback=None) == today
@@ -283,9 +334,8 @@ def reset_daily_metrics_if_due(now=None):
 
 def restore_open_position_from_trades():
     open_trade = None
-    active_trade_log = get_strategy_trade_log()
     ordered_trades = sorted(
-        [t for t in active_trade_log if isinstance(t, dict)],
+        [t for t in trade_log if isinstance(t, dict)],
         key=lambda t: (
             safe_float(t.get("id"), 0) or 0,
             str(t.get("timestamp") or ""),
@@ -307,6 +357,12 @@ def restore_open_position_from_trades():
     current_price = round(safe_float(open_trade.get("current_price"), entry_price) or entry_price, 2)
     qty = int(safe_float(open_trade.get("qty"), 0) or 0)
     lot_size = int(safe_float(config.get("lot_size"), 65) or 65)
+    restored_risk = {
+        "strategy_mode": str(open_trade.get("strategy_mode") or config.get("strategy_mode", "classic") or "classic").strip().lower(),
+        "sl_pct": normalize_percent_setting(open_trade.get("sl_pct"), get_risk_profile(config, open_trade.get("strategy_mode"))["sl_pct"]),
+        "tp_pct": normalize_percent_setting(open_trade.get("tp_pct"), get_risk_profile(config, open_trade.get("strategy_mode"))["tp_pct"]),
+        "trailing_sl_pct": normalize_percent_setting(open_trade.get("trailing_sl_pct"), get_risk_profile(config, open_trade.get("strategy_mode"))["trailing_sl_pct"]),
+    }
 
     bot_state["mode"] = str(open_trade.get("mode") or bot_state.get("mode") or "paper")
     bot_state["open_position"] = {
@@ -321,13 +377,15 @@ def restore_open_position_from_trades():
         "lots": max(1, qty // lot_size) if qty > 0 and lot_size > 0 else 1,
         "unrealized": round((current_price - entry_price) * qty, 2),
         "entry_time": open_trade.get("timestamp"),
-        "strategy_mode": open_trade.get("strategy_mode"),
-        "timeframe": open_trade.get("timeframe"),
         "entry_order_id": open_trade.get("entry_order_id"),
         "entry_order_status": open_trade.get("entry_order_status"),
         "entry_order_response": open_trade.get("entry_order_response"),
         "super_order_id": open_trade.get("super_order_id"),
         "super_order_prices": open_trade.get("super_order_prices") or {},
+        "strategy_mode": restored_risk["strategy_mode"],
+        "sl_pct": restored_risk["sl_pct"],
+        "tp_pct": restored_risk["tp_pct"],
+        "trailing_sl_pct": restored_risk["trailing_sl_pct"],
         "pnl_source": "Restored from trade log",
     }
     logger.info(
@@ -496,8 +554,6 @@ def get_dhan_status():
 def start_bot(mode="paper"):
     if bot_state["running"]:
         return False
-    restore_bot_metrics_from_trades()
-    restore_open_position_from_trades()
     reset_daily_metrics_if_due()
     bot_state["mode"] = mode
     bot_state["running"] = True
@@ -572,84 +628,43 @@ def start_daily_reset_scheduler():
     thread = threading.Thread(target=daily_reset_loop, daemon=True)
     thread.start()
 
-def save_trades(strategy=None):
-    os.makedirs("logs", exist_ok=True)
-    log = get_strategy_trade_log(strategy)
-    path = get_strategy_log_file(strategy)
-    with open(path, "w") as f:
-        json.dump(log, f, indent=2)
-
-def build_daily_journal_rows():
-    daily = {}
-    for source, log in (("normal", trade_log), ("scalp_5s", scalp_trade_log)):
-        for trade in log:
-            if not isinstance(trade, dict):
-                continue
-            trade_date = parse_iso_date(str(trade.get("timestamp", ""))[:10], fallback=None)
-            if trade_date is None:
-                continue
-            day_key = trade_date.isoformat()
-            bucket = daily.setdefault(day_key, {
-                "date": day_key,
-                "pnl": 0.0,
-                "entries": 0,
-                "closed_trades": 0,
-                "wins": 0,
-                "losses": 0,
-                "normal_trades": 0,
-                "scalp_5s_trades": 0,
-            })
-            trade_type = str(trade.get("type", "")).upper()
-            if trade_type == "ENTRY":
-                bucket["entries"] += 1
-            elif trade_type == "EXIT":
-                pnl = safe_float(trade.get("pnl"), 0.0) or 0.0
-                bucket["pnl"] = round(bucket["pnl"] + pnl, 2)
-                bucket["closed_trades"] += 1
-                if pnl > 0:
-                    bucket["wins"] += 1
-                elif pnl < 0:
-                    bucket["losses"] += 1
-            if source == "scalp_5s":
-                bucket["scalp_5s_trades"] += 1
-            else:
-                bucket["normal_trades"] += 1
-
-    rows = []
-    for day_key in sorted(daily):
-        row = daily[day_key]
-        pnl = safe_float(row.get("pnl"), 0.0) or 0.0
-        row["status"] = "profit" if pnl > 0 else "loss" if pnl < 0 else "flat"
-        row["total_trades"] = int(row.get("normal_trades", 0) or 0) + int(row.get("scalp_5s_trades", 0) or 0)
-        rows.append(row)
-    return rows
-
-def sync_daily_journal_csv():
-    os.makedirs(DATA_DIR, exist_ok=True)
-    rows = build_daily_journal_rows()
-    columns = [
-        "date", "pnl", "entries", "closed_trades", "wins", "losses",
-        "normal_trades", "scalp_5s_trades", "total_trades", "status",
+def save_trades():
+    os.makedirs(LOGS_DIR, exist_ok=True)
+    rows = [t for t in trade_log if isinstance(t, dict)]
+    if not rows:
+        with open(TRADE_CSV_FILE, "w", newline="", encoding="utf-8") as f:
+            f.write("")
+        return
+    fieldnames = []
+    seen = set()
+    preferred = [
+        "id",
+        "timestamp",
+        "type",
+        "mode",
+        "option_type",
+        "strike",
+        "entry_price",
+        "exit_price",
+        "qty",
+        "pnl",
+        "reason",
     ]
-    frame = pd.DataFrame(rows, columns=columns)
-    frame.to_csv(JOURNAL_DAILY_CSV_FILE, index=False)
-    return rows
+    for name in preferred:
+        if any(name in row for row in rows) and name not in seen:
+            fieldnames.append(name)
+            seen.add(name)
+    for row in rows:
+        for key in row.keys():
+            if key not in seen:
+                fieldnames.append(key)
+                seen.add(key)
 
-def load_daily_journal_csv():
-    if not os.path.exists(JOURNAL_DAILY_CSV_FILE):
-        sync_daily_journal_csv()
-    if not os.path.exists(JOURNAL_DAILY_CSV_FILE):
-        return []
-    frame = pd.read_csv(JOURNAL_DAILY_CSV_FILE)
-    if frame.empty:
-        return []
-    for col in ("pnl",):
-        if col in frame.columns:
-            frame[col] = pd.to_numeric(frame[col], errors="coerce").fillna(0.0)
-    for col in ("entries", "closed_trades", "wins", "losses", "normal_trades", "scalp_5s_trades", "total_trades"):
-        if col in frame.columns:
-            frame[col] = pd.to_numeric(frame[col], errors="coerce").fillna(0).astype(int)
-    return frame.to_dict("records")
+    with open(TRADE_CSV_FILE, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in rows[:500]:
+            writer.writerow({key: _trade_cell_to_text(row.get(key)) for key in fieldnames})
 
 def parse_iso_date(value, fallback=None):
     if isinstance(value, datetime.datetime):
@@ -740,22 +755,19 @@ def prefetch_nifty_history():
 
 def prefetch_intraday_spot_history():
     try:
-        for interval in OPTION_ARCHIVE_INTERVALS:
-            spot_path, atm_path, data_spot_path, data_atm_path = spot_archive_paths(interval)
-            spot_df = fetch_yahoo_nifty_intraday_df(period="5d", interval=f"{interval}m")
-            atm_df = build_atm_spot_frame(spot_df)
-            save_market_data_csv(spot_path, spot_df)
-            save_market_data_csv(atm_path, atm_df)
-            save_market_data_csv(data_spot_path, spot_df)
-            save_market_data_csv(data_atm_path, atm_df)
-            logger.info(
-                "Cached %s NIFTY %s-minute spot candles to %s",
-                len(spot_df),
-                interval,
-                os.path.abspath(data_spot_path)
-            )
+        spot_df = fetch_yahoo_nifty_intraday_df(period="5d", interval="5m")
+        atm_df = build_atm_spot_frame(spot_df)
+        save_market_data_csv(DHAN_SPOT_5M_FILE, spot_df)
+        save_market_data_csv(ATM_SPOT_5M_FILE, atm_df)
+        save_market_data_csv(DATA_SPOT_5M_FILE, spot_df)
+        save_market_data_csv(DATA_ATM_5M_FILE, atm_df)
+        logger.info(
+            "Cached %s NIFTY 5-minute spot candles to %s",
+            len(spot_df),
+            os.path.abspath(DATA_SPOT_5M_FILE)
+        )
     except Exception as e:
-        logger.warning("Could not prefetch NIFTY intraday spot history on startup: %s", e)
+        logger.warning("Could not prefetch NIFTY 5-minute spot history on startup: %s", e)
 
 def safe_float(value, default=None):
     try:
@@ -810,7 +822,7 @@ def sanitize_filename(value):
     return "".join(ch if ch.isalnum() else "_" for ch in str(value)).strip("_")
 
 def ensure_dhan_security_master(force_refresh=False):
-    global security_master_df
+    global security_master_df, option_master_df, option_contract_index, nearest_expiry_cache
     if security_master_df is not None and not force_refresh:
         return security_master_df
 
@@ -828,41 +840,64 @@ def ensure_dhan_security_master(force_refresh=False):
         security_master_df["SEM_EXPIRY_DATE"] = pd.to_datetime(
             security_master_df["SEM_EXPIRY_DATE"], errors="coerce"
         )
+    option_master_df = None
+    option_contract_index = {}
+    nearest_expiry_cache = {}
     return security_master_df
 
 def get_nifty_option_master():
+    global option_master_df, option_contract_index
+    if option_master_df is not None:
+        return option_master_df
+
     df = ensure_dhan_security_master()
     mask = (
         df["SEM_EXM_EXCH_ID"].astype(str).eq("NSE") &
         df["SEM_INSTRUMENT_NAME"].astype(str).eq("OPTIDX") &
         df["SEM_TRADING_SYMBOL"].astype(str).str.startswith("NIFTY-", na=False)
     )
-    return df.loc[mask].copy()
+    option_master_df = df.loc[mask].copy()
+    option_contract_index = {}
+    if not option_master_df.empty and "SEM_EXPIRY_DATE" in option_master_df.columns and "SEM_STRIKE_PRICE" in option_master_df.columns:
+        for _, row in option_master_df.iterrows():
+            expiry = row.get("SEM_EXPIRY_DATE")
+            strike = safe_float(row.get("SEM_STRIKE_PRICE"))
+            option_type = str(row.get("SEM_OPTION_TYPE") or "").upper()
+            if pd.isna(expiry) or strike is None or not option_type:
+                continue
+            key = (expiry.date(), int(round(strike)), option_type)
+            if key not in option_contract_index:
+                option_contract_index[key] = row.to_dict()
+    return option_master_df
 
 def get_nearest_nifty_expiry(trade_date):
+    global nearest_expiry_cache
+    cache_key = trade_date.isoformat()
+    if cache_key in nearest_expiry_cache:
+        return nearest_expiry_cache[cache_key]
+
     options_df = get_nifty_option_master()
     valid = options_df.loc[
         options_df["SEM_EXPIRY_DATE"].notna() &
         (options_df["SEM_EXPIRY_DATE"].dt.date >= trade_date)
     ]
-    if valid.empty:
-        return None
-    return valid["SEM_EXPIRY_DATE"].dt.date.min()
+    expiry = None if valid.empty else valid["SEM_EXPIRY_DATE"].dt.date.min()
+    nearest_expiry_cache[cache_key] = expiry
+    return expiry
 
 def lookup_nifty_option_contract(trade_date, strike, option_type):
-    options_df = get_nifty_option_master()
+    strike_value = safe_float(strike)
+    if strike_value is None:
+        return None
+
+    normalized_type = str(option_type or "").strip().upper()
     expiry_date = get_nearest_nifty_expiry(trade_date)
     if expiry_date is None:
         return None
 
-    matches = options_df.loc[
-        (options_df["SEM_EXPIRY_DATE"].dt.date == expiry_date) &
-        (options_df["SEM_STRIKE_PRICE"].astype(float) == float(strike)) &
-        (options_df["SEM_OPTION_TYPE"].astype(str) == option_type)
-    ]
-    if matches.empty:
-        return None
-    return matches.iloc[0].to_dict()
+    key = (expiry_date, int(round(strike_value)), normalized_type)
+    contract = option_contract_index.get(key)
+    return dict(contract) if contract else None
 
 def normalize_dhan_candles(response):
     if response.get("status") != "success":
@@ -942,12 +977,10 @@ def fetch_yahoo_nifty_intraday_df(period="5d", interval="5m"):
     if yf is None:
         raise RuntimeError("yfinance is not installed in the active Python environment.")
 
-    requested_interval = str(interval or "5m").lower()
-    yahoo_interval = "1m" if requested_interval == "3m" else interval
     frame = yf.download(
         "^NSEI",
         period=period,
-        interval=yahoo_interval,
+        interval=interval,
         auto_adjust=False,
         progress=False,
         threads=False,
@@ -975,16 +1008,7 @@ def fetch_yahoo_nifty_intraday_df(period="5d", interval="5m"):
         if col in frame.columns:
             frame[col] = pd.to_numeric(frame[col], errors="coerce")
     frame = frame.dropna(subset=["timestamp", "open", "high", "low", "close"]).sort_values("timestamp").drop_duplicates(subset=["timestamp"], keep="last")
-    frame = frame[["timestamp", "open", "high", "low", "close", "volume"]].reset_index(drop=True)
-    if requested_interval == "3m":
-        frame = (
-            frame.set_index("timestamp")
-            .resample("3min", origin="start_day")
-            .agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"})
-            .dropna(subset=["open", "high", "low", "close"])
-            .reset_index()
-        )
-    return frame.reset_index(drop=True)
+    return frame[["timestamp", "open", "high", "low", "close", "volume"]].reset_index(drop=True)
 
 def build_atm_spot_frame(spot_df):
     frame = spot_df.copy()
@@ -1005,24 +1029,21 @@ def fetch_dhan_intraday_df(security_id, exchange_segment, instrument_type, from_
     )
     return normalize_dhan_candles(response)
 
-OPTION_ARCHIVE_INTERVALS = (3, 5)
-OPTION_ARCHIVE_STRIKE_TYPES = ("ATM", "1OTM", "2OTM", "1ITM")
-
-def contract_archive_path(contract, interval=3):
+def contract_archive_path(contract):
     expiry = pd.to_datetime(contract["SEM_EXPIRY_DATE"]).strftime("%Y%m%d")
     symbol = sanitize_filename(contract["SEM_TRADING_SYMBOL"])
-    return os.path.join(DHAN_OPTIONS_DIR, f"{contract['SEM_SMST_SECURITY_ID']}_{symbol}_{expiry}_{int(interval)}m.csv")
+    return os.path.join(DHAN_OPTIONS_DIR, f"{contract['SEM_SMST_SECURITY_ID']}_{symbol}_{expiry}_5m.csv")
 
-def fetch_and_store_contract_history(contract, from_date, to_date, interval=3):
+def fetch_and_store_contract_history(contract, from_date, to_date):
     frame = fetch_dhan_intraday_df(
         contract["SEM_SMST_SECURITY_ID"],
         "NSE_FNO",
         "OPTIDX",
         from_date,
         to_date,
-        interval=interval,
+        interval=5,
     )
-    path = contract_archive_path(contract, interval=interval)
+    path = contract_archive_path(contract)
     save_market_data_csv(path, frame)
     return path, frame
 
@@ -1031,66 +1052,37 @@ def update_dhan_option_data():
     from_date = today - datetime.timedelta(days=5)
     collector_state["last_run"] = datetime.datetime.now().isoformat()
 
-    spot_frames = {}
-    atm_frames = {}
-    for interval, spot_path, atm_path, data_spot_path, data_atm_path in (
-        (3, DHAN_SPOT_3M_FILE, ATM_SPOT_3M_FILE, DATA_SPOT_3M_FILE, DATA_ATM_3M_FILE),
-        (5, DHAN_SPOT_5M_FILE, ATM_SPOT_5M_FILE, DATA_SPOT_5M_FILE, DATA_ATM_5M_FILE),
-    ):
-        spot_frame = fetch_dhan_intraday_df("13", "IDX_I", "INDEX", from_date, today, interval=interval)
-        atm_frame = build_atm_spot_frame(spot_frame)
-        save_market_data_csv(spot_path, spot_frame)
-        save_market_data_csv(atm_path, atm_frame)
-        save_market_data_csv(data_spot_path, spot_frame)
-        save_market_data_csv(data_atm_path, atm_frame)
-        spot_frames[interval] = spot_frame
-        atm_frames[interval] = atm_frame
-
-    spot_df = spot_frames[3]
-    atm_df = atm_frames[3]
+    spot_df = fetch_dhan_intraday_df("13", "IDX_I", "INDEX", from_date, today, interval=5)
+    atm_df = build_atm_spot_frame(spot_df)
+    save_market_data_csv(DHAN_SPOT_5M_FILE, spot_df)
+    save_market_data_csv(ATM_SPOT_5M_FILE, atm_df)
+    save_market_data_csv(DATA_SPOT_5M_FILE, spot_df)
+    save_market_data_csv(DATA_ATM_5M_FILE, atm_df)
     expiry_date = get_nearest_nifty_expiry(today)
     if expiry_date is None:
         raise RuntimeError("No upcoming NIFTY expiry found in Dhan security master.")
 
     contracts = []
-    contract_jobs = {}
-    atm_strikes = sorted({
-        int(x)
-        for frame in atm_frames.values()
-        for x in frame["atm_strike"].dropna().tolist()
-    })
+    atm_strikes = sorted({int(x) for x in atm_df["atm_strike"].dropna().tolist()})
     for atm_strike in atm_strikes:
         for option_type in ["CE", "PE"]:
-            for strike_type in OPTION_ARCHIVE_STRIKE_TYPES:
-                strike = get_selected_strike(atm_strike, option_type, strike_type)
-                contract = lookup_nifty_option_contract(today, strike, option_type)
-                if contract is None:
-                    logger.warning("Could not map %s %s contract for strike %s from ATM %s", strike_type, option_type, strike, atm_strike)
-                    continue
-                security_id = str(contract["SEM_SMST_SECURITY_ID"])
-                contract_jobs.setdefault(security_id, {
-                    "contract": contract,
-                    "strike_types": set(),
-                })["strike_types"].add(strike_type)
-
-    for job in contract_jobs.values():
-        contract = job["contract"]
-        for interval in OPTION_ARCHIVE_INTERVALS:
+            contract = lookup_nifty_option_contract(today, atm_strike, option_type)
+            if contract is None:
+                logger.warning("Could not map ATM %s contract for strike %s", option_type, atm_strike)
+                continue
             try:
-                path, frame = fetch_and_store_contract_history(contract, from_date, today, interval=interval)
+                path, frame = fetch_and_store_contract_history(contract, from_date, today)
                 contracts.append({
-                    "option_type": str(contract["SEM_OPTION_TYPE"]),
+                    "option_type": option_type,
                     "strike": int(float(contract["SEM_STRIKE_PRICE"])),
-                    "strike_types": sorted(job["strike_types"]),
                     "security_id": str(contract["SEM_SMST_SECURITY_ID"]),
                     "expiry": pd.to_datetime(contract["SEM_EXPIRY_DATE"]).date().isoformat(),
-                    "interval": interval,
                     "file": path,
                     "rows": len(frame),
                 })
                 time.sleep(1.5)
             except Exception as e:
-                logger.warning("Could not fetch %s %s %sm history: %s", contract["SEM_STRIKE_PRICE"], contract["SEM_OPTION_TYPE"], interval, e)
+                logger.warning("Could not fetch %s %s history: %s", atm_strike, option_type, e)
                 if "Rate_Limit" in str(e) or "DH-904" in str(e):
                     time.sleep(10)
 
@@ -1108,24 +1100,17 @@ def update_dhan_option_data():
 
 def update_yahoo_spot_data():
     collector_state["last_run"] = datetime.datetime.now().isoformat()
-    latest_spot = None
-    latest_rows = 0
-    for interval in OPTION_ARCHIVE_INTERVALS:
-        spot_path, atm_path, data_spot_path, data_atm_path = spot_archive_paths(interval)
-        spot_df = fetch_yahoo_nifty_intraday_df(period="5d", interval=f"{interval}m")
-        atm_df = build_atm_spot_frame(spot_df)
-        save_market_data_csv(spot_path, spot_df)
-        save_market_data_csv(atm_path, atm_df)
-        save_market_data_csv(data_spot_path, spot_df)
-        save_market_data_csv(data_atm_path, atm_df)
-        if interval == normalize_candle_interval():
-            latest_spot = safe_float(spot_df.iloc[-1]["close"])
-            latest_rows = len(spot_df)
+    spot_df = fetch_yahoo_nifty_intraday_df(period="5d", interval="5m")
+    atm_df = build_atm_spot_frame(spot_df)
+    save_market_data_csv(DHAN_SPOT_5M_FILE, spot_df)
+    save_market_data_csv(ATM_SPOT_5M_FILE, atm_df)
+    save_market_data_csv(DATA_SPOT_5M_FILE, spot_df)
+    save_market_data_csv(DATA_ATM_5M_FILE, atm_df)
+    latest_spot = safe_float(spot_df.iloc[-1]["close"])
     collector_state.update({
         "last_success": datetime.datetime.now().isoformat(),
         "last_error": None,
         "source": "yahoo",
-        "spot_rows": latest_rows,
         "current_atm_strike": get_atm_strike(latest_spot) if latest_spot is not None else None,
         "current_expiry": None,
         "contracts": [],
@@ -1154,11 +1139,11 @@ def dhan_data_collector_loop():
             logger.warning("Dhan collector skipped: %s", e)
             try:
                 update_yahoo_spot_data()
-                logger.info("Yahoo fallback collector saved NIFTY 3-minute spot and ATM data")
+                logger.info("Yahoo fallback collector saved NIFTY 5-minute spot and ATM data")
             except Exception as yahoo_error:
                 collector_state["last_error"] = f"Dhan: {e} | Yahoo: {yahoo_error}"
                 logger.warning("Yahoo fallback collector skipped: %s", yahoo_error)
-        time.sleep(seconds_until_next_interval_bar(3))
+        time.sleep(seconds_until_next_interval_bar(5))
 
 def start_dhan_data_collector():
     if collector_state["running"]:
@@ -1224,44 +1209,7 @@ def get_blocked_reason():
 # Indicator simulation (replace with real Dhan data)
 # ─────────────────────────────────────────
 price_history = [24150.0]
-scalp_tick_history = []
-LIVE_PRICE_REFRESH_SECONDS = 5
-
-def append_scalp_tick(price, timestamp=None):
-    tick_price = safe_float(price)
-    if tick_price is None or tick_price <= 0:
-        return
-    tick_time = timestamp or datetime.datetime.now()
-    if not isinstance(tick_time, datetime.datetime):
-        tick_time = pd.to_datetime(tick_time, errors="coerce")
-        tick_time = tick_time.to_pydatetime() if pd.notna(tick_time) else datetime.datetime.now()
-    if scalp_tick_history and scalp_tick_history[-1]["timestamp"] == tick_time.isoformat():
-        scalp_tick_history[-1]["price"] = round(tick_price, 2)
-    else:
-        scalp_tick_history.append({
-            "timestamp": tick_time.isoformat(),
-            "price": round(tick_price, 2),
-        })
-    if len(scalp_tick_history) > 240:
-        del scalp_tick_history[:-240]
-
-def normalize_candle_interval(value=None):
-    interval = int(safe_float(value if value is not None else config.get("candle_interval", 3), 3) or 3)
-    return 5 if interval == 5 else 3
-
-def spot_archive_paths(interval=None):
-    interval = normalize_candle_interval(interval)
-    if interval == 5:
-        return DHAN_SPOT_5M_FILE, ATM_SPOT_5M_FILE, DATA_SPOT_5M_FILE, DATA_ATM_5M_FILE
-    return DHAN_SPOT_3M_FILE, ATM_SPOT_3M_FILE, DATA_SPOT_3M_FILE, DATA_ATM_3M_FILE
-
-def selected_atm_path(interval=None):
-    _, atm_path, _, data_atm_path = spot_archive_paths(interval)
-    return data_atm_path if os.path.exists(data_atm_path) else atm_path
-
-def selected_spot_path(interval=None):
-    spot_path, _, data_spot_path, _ = spot_archive_paths(interval)
-    return spot_path if os.path.exists(spot_path) else data_spot_path
+LIVE_PRICE_REFRESH_SECONDS = 10
 
 def simulate_price_tick():
     last = price_history[-1]
@@ -1293,125 +1241,6 @@ def compute_ema(prices, period):
     for p in prices[period:]:
         ema = p * k + ema * (1 - k)
     return round(ema, 2)
-
-def compute_ema_series(prices, period):
-    if not prices:
-        return []
-    series = []
-    k = 2 / (period + 1)
-    ema = None
-    for idx, price in enumerate(prices):
-        if idx + 1 < period:
-            series.append(None)
-            continue
-        if idx + 1 == period:
-            ema = sum(prices[:period]) / period
-        else:
-            ema = price * k + ema * (1 - k)
-        series.append(round(ema, 2))
-    return series
-
-def compute_ema_5_39_strategy(candles, cfg=None):
-    cfg = cfg or config
-    fast_period = int(cfg.get("ma_fast", 5) or 5)
-    slow_period = int(cfg.get("ma_slow", 39) or 39)
-    buffer_pct = max(0.0, float(cfg.get("pullback_ema_buffer_pct", 0.5) or 0.5))
-    buffer = buffer_pct / 100
-    result = {
-        "signal": "neutral",
-        "reason": "waiting",
-        "fast_period": fast_period,
-        "slow_period": slow_period,
-        "ema_buffer_pct": buffer_pct,
-        "trend": "neutral",
-        "entry_type": None,
-    }
-    if candles is None or len(candles) < slow_period + 2:
-        result["reason"] = f"need at least {slow_period + 2} candles"
-        return result
-
-    frame = candles.copy()
-    if "timestamp" in frame.columns:
-        frame["timestamp"] = pd.to_datetime(frame["timestamp"], errors="coerce")
-    for col in ["open", "high", "low", "close"]:
-        if col not in frame.columns:
-            result["reason"] = f"missing {col}"
-            return result
-        frame[col] = pd.to_numeric(frame[col], errors="coerce")
-    frame = frame.dropna(subset=["open", "high", "low", "close"]).tail(200)
-    if len(frame) < slow_period + 2:
-        result["reason"] = f"need at least {slow_period + 2} valid candles"
-        return result
-
-    closes = frame["close"].astype(float).tolist()
-    fast_series = compute_ema_series(closes, fast_period)
-    slow_series = compute_ema_series(closes, slow_period)
-    curr_fast, prev_fast = fast_series[-1], fast_series[-2]
-    curr_slow, prev_slow = slow_series[-1], slow_series[-2]
-    if None in (curr_fast, prev_fast, curr_slow, prev_slow):
-        return result
-
-    trend = "bullish" if curr_fast > curr_slow else "bearish" if curr_fast < curr_slow else "neutral"
-    result.update({
-        "fast": curr_fast,
-        "slow": curr_slow,
-        "trend": trend,
-        "prev_fast": prev_fast,
-        "prev_slow": prev_slow,
-        "signal_timestamp": frame.iloc[-1]["timestamp"].isoformat() if "timestamp" in frame.columns and pd.notna(frame.iloc[-1]["timestamp"]) else None,
-    })
-
-    cross_up = prev_fast <= prev_slow and curr_fast > curr_slow
-    cross_down = prev_fast >= prev_slow and curr_fast < curr_slow
-
-    # EMA spread widening filter: only trade crossovers when spread is expanding
-    # This avoids false signals in choppy/sideways markets where EMAs flatten
-    min_spread_pct = max(0.0, float(cfg.get("min_ema_spread_pct", 0.15) or 0.15))
-    prev_spread = abs(prev_fast - prev_slow)
-    curr_spread = abs(curr_fast - curr_slow)
-    spread_widening = curr_spread > prev_spread * (1 + min_spread_pct / 100)
-    result["ema_spread"] = round(curr_spread, 4)
-    result["ema_spread_widening"] = bool(spread_widening)
-
-    if cross_up and spread_widening:
-        result.update({"signal": "bullish", "reason": "EMA {} crossed above EMA {} (spread widening)".format(fast_period, slow_period), "entry_type": "cross"})
-        return result
-    if cross_down and spread_widening:
-        result.update({"signal": "bearish", "reason": "EMA {} crossed below EMA {} (spread widening)".format(fast_period, slow_period), "entry_type": "cross"})
-        return result
-    if cross_up or cross_down:
-        result["reason"] = "EMA cross ignored — spread not widening (choppy market filter)"
-
-    pullback = frame.iloc[-2]
-    confirmation = frame.iloc[-1]
-    slow_at_pullback = slow_series[-2]
-    if slow_at_pullback is None:
-        return result
-    touched_slow = (
-        float(pullback["low"]) <= slow_at_pullback * (1 + buffer) and
-        float(pullback["high"]) >= slow_at_pullback * (1 - buffer)
-    )
-    pullback_red = float(pullback["close"]) < float(pullback["open"])
-    pullback_green = float(pullback["close"]) > float(pullback["open"])
-    green_confirmation = float(confirmation["close"]) > float(confirmation["open"])
-    red_confirmation = float(confirmation["close"]) < float(confirmation["open"])
-    bullish_red_candle_cross = pullback_red and green_confirmation and float(confirmation["close"]) > float(pullback["high"])
-    bearish_green_candle_cross = pullback_green and red_confirmation and float(confirmation["close"]) < float(pullback["low"])
-    result.update({
-        "pullback_touched_ema": bool(touched_slow),
-        "pullback_candle": "red" if pullback_red else "green" if pullback_green else "doji",
-        "confirmation": "green" if green_confirmation else "red" if red_confirmation else "doji",
-        "confirmation_crossed_previous": bool(bullish_red_candle_cross or bearish_green_candle_cross),
-    })
-    if trend == "bullish" and touched_slow and bullish_red_candle_cross and spread_widening:
-        result.update({"signal": "bullish", "reason": "Bull trend pullback touched EMA {}; green candle closed above previous red high (spread widening)".format(slow_period), "entry_type": "pullback_cross"})
-    elif trend == "bearish" and touched_slow and bearish_green_candle_cross and spread_widening:
-        result.update({"signal": "bearish", "reason": "Bear trend pullback touched EMA {}; red candle closed below previous green low (spread widening)".format(slow_period), "entry_type": "pullback_cross"})
-    elif (trend == "bullish" and touched_slow and bullish_red_candle_cross) or (trend == "bearish" and touched_slow and bearish_green_candle_cross):
-        result["reason"] = "Pullback signal ignored — spread not widening (choppy market filter)"
-    else:
-        result["reason"] = "no EMA cross or confirmed pullback candle cross"
-    return result
 
 def compute_pullback_signal(prices, ema_fast, ema_slow, cfg=None):
     cfg = cfg or config
@@ -1445,96 +1274,49 @@ def compute_pullback_signal(prices, ema_fast, ema_slow, cfg=None):
         "recent_max": round(recent_max, 2),
     }
 
-def compute_scalp_5s_signal(ticks, cfg=None):
+def compute_scalping_signal(prices, cfg=None):
     cfg = cfg or config
-    lookback = max(3, int(safe_float(cfg.get("scalp_lookback_ticks"), 6) or 6))
-    confirm_ticks = max(2, int(safe_float(cfg.get("scalp_confirm_ticks"), 3) or 3))
-    momentum_points = max(1.0, safe_float(cfg.get("scalp_momentum_points"), 12.0) or 12.0)
-    min_trend_points = max(0.0, safe_float(cfg.get("scalp_min_trend_points"), 0.5) or 0.5)
-    continuous_mode = bool(cfg.get("scalp_continuous_mode", True))
-    required = max(lookback + 1, confirm_ticks + 2, 9)
-    result = {
-        "signal": "neutral",
-        "reason": f"waiting for {required} 5-second ticks",
-        "entry_type": None,
-        "lookback_ticks": lookback,
-        "confirm_ticks": confirm_ticks,
-        "momentum_points": momentum_points,
-        "min_trend_points": min_trend_points,
-        "continuous_mode": continuous_mode,
-    }
-    if not ticks or len(ticks) < required:
-        result["tick_count"] = len(ticks or [])
-        return result
-
-    recent_ticks = ticks[-max(required, lookback + confirm_ticks + 4):]
-    prices = [safe_float(t.get("price")) for t in recent_ticks if isinstance(t, dict)]
-    prices = [p for p in prices if p is not None and p > 0]
-    if len(prices) < required:
-        result["tick_count"] = len(prices)
-        return result
-
+    lookback = max(3, int(cfg.get("scalping_lookback_bars", 4) or 4))
+    buffer_pct = max(0.0, float(cfg.get("scalping_ema_buffer_pct", 0.25) or 0.25))
+    buffer = buffer_pct / 100
+    recent = prices[-lookback:] if len(prices) >= lookback else prices[:]
     curr = prices[-1]
-    momentum = curr - prices[-lookback - 1]
-    micro_window = prices[-min(4, len(prices)):]
-    micro_move = micro_window[-1] - micro_window[0] if len(micro_window) > 1 else 0.0
-    last_delta = prices[-1] - prices[-2] if len(prices) > 1 else 0.0
-    confirm_window = prices[-confirm_ticks - 1:]
-    deltas = [confirm_window[i] - confirm_window[i - 1] for i in range(1, len(confirm_window))]
-    up_confirm = all(delta > 0 for delta in deltas)
-    down_confirm = all(delta < 0 for delta in deltas)
-    fast = compute_ema(prices[-8:], min(3, len(prices[-8:])))
-    slow = compute_ema(prices[-16:], min(8, len(prices[-16:])))
-    prior_momentum = prices[-confirm_ticks - 1] - prices[-lookback - confirm_ticks - 1] if len(prices) > lookback + confirm_ticks else 0.0
-    accelerating_up = momentum > abs(prior_momentum) * 0.75
-    accelerating_down = abs(momentum) > abs(prior_momentum) * 0.75
-    last_tick = recent_ticks[-1] if isinstance(recent_ticks[-1], dict) else {}
+    prev = prices[-2] if len(prices) > 1 else curr
+    prior = recent[:-1] if len(recent) > 1 else recent[:]
+    recent_min = min(prior) if prior else curr
+    recent_max = max(prior) if prior else curr
 
-    result.update({
-        "current": round(curr, 2),
-        "fast": round(fast, 2),
-        "slow": round(slow, 2),
-        "momentum": round(momentum, 2),
-        "micro_move": round(micro_move, 2),
-        "last_delta": round(last_delta, 2),
-        "prior_momentum": round(prior_momentum, 2),
-        "tick_count": len(prices),
-        "signal_timestamp": last_tick.get("timestamp"),
-    })
+    fast_period = max(3, int(cfg.get("ma_fast", 9) or 9) - 4)
+    slow_period = max(fast_period + 2, int(cfg.get("ma_slow", 21) or 21) - 8)
+    scalp_fast = compute_ema(prices, fast_period)
+    scalp_slow = compute_ema(prices, slow_period)
 
-    if momentum >= momentum_points and up_confirm and fast >= slow and accelerating_up:
-        result.update({
-            "signal": "bullish",
-            "reason": f"5s bullish momentum: +{momentum:.1f} NIFTY points with {confirm_ticks} rising ticks",
-            "entry_type": "momentum_burst",
-        })
-    elif momentum <= -momentum_points and down_confirm and fast <= slow and accelerating_down:
-        result.update({
-            "signal": "bearish",
-            "reason": f"5s bearish momentum: {momentum:.1f} NIFTY points with {confirm_ticks} falling ticks",
-            "entry_type": "momentum_burst",
-        })
-    elif continuous_mode and fast > slow and micro_move >= min_trend_points:
-        result.update({
-            "signal": "bullish",
-            "reason": f"Continuous 5s bullish micro-trend: fast {fast:.1f} > slow {slow:.1f}, micro move {micro_move:.1f} pts",
-            "entry_type": "continuous_micro_trend",
-        })
-    elif continuous_mode and fast < slow and micro_move <= -min_trend_points:
-        result.update({
-            "signal": "bearish",
-            "reason": f"Continuous 5s bearish micro-trend: fast {fast:.1f} < slow {slow:.1f}, micro move {micro_move:.1f} pts",
-            "entry_type": "continuous_micro_trend",
-        })
-    else:
-        result["reason"] = (
-            f"No clean 5s momentum burst. Move {momentum:.1f} pts; "
-            f"need +/-{momentum_points:.1f} with directional confirmation"
-            + (f"; continuous mode needs +/-{min_trend_points:.1f} micro-trend pts" if continuous_mode else "")
-        )
-    return result
+    bullish = (
+        scalp_fast > scalp_slow and
+        curr > scalp_fast and
+        curr > prev and
+        recent_min <= scalp_fast * (1 + buffer)
+    )
+    bearish = (
+        scalp_fast < scalp_slow and
+        curr < scalp_fast and
+        curr < prev and
+        recent_max >= scalp_fast * (1 - buffer)
+    )
+    signal = "bullish" if bullish else "bearish" if bearish else "neutral"
+    return {
+        "signal": signal,
+        "lookback": lookback,
+        "ema_buffer_pct": buffer_pct,
+        "fast_period": fast_period,
+        "slow_period": slow_period,
+        "fast": scalp_fast,
+        "slow": scalp_slow,
+        "recent_min": round(recent_min, 2),
+        "recent_max": round(recent_max, 2),
+    }
 
-def compute_signals(prices, cfg=None, candles=None, scalp_ticks=None):
+def compute_signals(prices, cfg=None):
     cfg = cfg or config
     rsi_val  = compute_rsi(prices, cfg.get("rsi_period", 14))
     ema_fast = compute_ema(prices, cfg.get("ma_fast", 9))
@@ -1553,6 +1335,8 @@ def compute_signals(prices, cfg=None, candles=None, scalp_ticks=None):
                "bearish" if curr < bo_low  else "neutral"
     pullback = compute_pullback_signal(prices, ema_fast, ema_slow, cfg)
     pull_sig = pullback["signal"]
+    scalping = compute_scalping_signal(prices, cfg)
+    scalp_sig = scalping["signal"]
 
     active = []
     if cfg.get("use_rsi",       True): active.append(rsi_sig)
@@ -1570,27 +1354,13 @@ def compute_signals(prices, cfg=None, candles=None, scalp_ticks=None):
     else:   # 2of3
         combined = "bullish" if bulls >= 2 else "bearish" if bears >= 2 else "neutral"
 
-    ema_5_39 = compute_ema_5_39_strategy(candles, cfg) if candles is not None else {
-        "signal": "neutral",
-        "reason": "no candle data",
-        "fast_period": int(cfg.get("ma_fast", 5) or 5),
-        "slow_period": int(cfg.get("ma_slow", 39) or 39),
-        "ema_buffer_pct": float(cfg.get("pullback_ema_buffer_pct", 0.5) or 0.5),
-        "trend": "neutral",
-        "entry_type": None,
-    }
-    scalp_5s = compute_scalp_5s_signal(scalp_ticks or [], cfg)
-
-    strategy_mode = str(cfg.get("strategy_mode", "ema_5_39") or "ema_5_39").lower()
-    if strategy_mode in ("ema_5_39", "ema539", "ema"):
-        selected = ema_5_39["signal"]
-        selected_source = "ema_5_39"
-    elif strategy_mode in ("scalp_5s", "scalp", "5s_scalp"):
-        selected = scalp_5s["signal"]
-        selected_source = "scalp_5s"
-    elif strategy_mode == "pullback":
+    strategy_mode = str(cfg.get("strategy_mode", "classic") or "classic").lower()
+    if strategy_mode == "pullback":
         selected = pull_sig
         selected_source = "pullback"
+    elif strategy_mode == "scalping":
+        selected = scalp_sig
+        selected_source = "scalping"
     else:
         selected = combined
         selected_source = "classic"
@@ -1600,8 +1370,7 @@ def compute_signals(prices, cfg=None, candles=None, scalp_ticks=None):
         "ma":       {"fast": ema_fast, "slow": ema_slow, "signal": ma_sig},
         "breakout": {"high": round(bo_high,2), "low": round(bo_low,2), "signal": bo_sig},
         "pullback": pullback,
-        "ema_5_39": ema_5_39,
-        "scalp_5s": scalp_5s,
+        "scalping": scalping,
         "combined": combined,
         "selected": selected,
         "selected_source": selected_source,
@@ -1612,15 +1381,8 @@ def compute_signals(prices, cfg=None, candles=None, scalp_ticks=None):
 # Paper trading engine
 # ─────────────────────────────────────────
 def add_trade(trade_type, option_type, strike, entry_price, exit_price, qty, pnl, reason, extra=None):
-    lot_size = int(safe_float(config.get("lot_size"), 65) or 65)
-    lots = int(qty // lot_size) if qty and lot_size else 0
-    strategy_mode = None
-    if isinstance(extra, dict):
-        strategy_mode = extra.get("strategy_mode")
-    strategy_mode = strategy_mode or config.get("strategy_mode")
-    target_log = get_strategy_trade_log(strategy_mode)
     entry = {
-        "id": len(target_log) + 1,
+        "id": len(trade_log) + 1,
         "timestamp": datetime.datetime.now().isoformat(),
         "type": trade_type,
         "option_type": option_type,
@@ -1628,19 +1390,14 @@ def add_trade(trade_type, option_type, strike, entry_price, exit_price, qty, pnl
         "entry_price": entry_price,
         "exit_price": exit_price,
         "qty": qty,
-        "lots": lots,
-        "lot_size": lot_size,
         "pnl": round(pnl, 2),
         "reason": reason,
-        "mode": bot_state["mode"],
-        "strategy_mode": "scalp_5s" if is_scalp_strategy(strategy_mode) else str(strategy_mode or "classic"),
-        "timeframe": "5sec" if is_scalp_strategy(strategy_mode) else f"{normalize_candle_interval(config.get('candle_interval'))}min",
+        "mode": bot_state["mode"]
     }
     if isinstance(extra, dict):
         entry.update(extra)
-    target_log.insert(0, entry)
-    save_trades(strategy_mode)
-    sync_daily_journal_csv()
+    trade_log.insert(0, entry)
+    save_trades()
     return entry
 
 def get_atm_strike(price):
@@ -1664,7 +1421,7 @@ def get_selected_strike(base_strike, option_type, strike_type="ATM"):
     return strike + (offset * direction * step)
 
 def get_stored_spot_history():
-    path = selected_atm_path()
+    path = DATA_ATM_5M_FILE if os.path.exists(DATA_ATM_5M_FILE) else ATM_SPOT_5M_FILE
     if not os.path.exists(path):
         return None
     frame = pd.read_csv(path)
@@ -1797,8 +1554,8 @@ def get_live_option_contract_and_price(trade_date, strike, option_type):
         logger.warning("Using latest stored %s %s premium because live Dhan LTP failed: %s", strike, option_type, e)
     return contract, premium
 
-def get_archived_option_row(contract, trade_date=None, as_of_timestamp=None, interval=None):
-    archived = load_option_archive(contract, interval=interval)
+def get_archived_option_row(contract, trade_date=None, as_of_timestamp=None):
+    archived = load_option_archive(contract)
     if archived.empty:
         return None
 
@@ -1814,17 +1571,12 @@ def get_archived_option_row(contract, trade_date=None, as_of_timestamp=None, int
         return None
     return frame.iloc[-1]
 
-def get_paper_option_contract_and_price(trade_date, strike, option_type, as_of_timestamp=None, interval=None):
+def get_paper_option_contract_and_price(trade_date, strike, option_type, as_of_timestamp=None):
     contract = lookup_nifty_option_contract(trade_date, strike, option_type)
     if contract is None:
         raise RuntimeError(f"Could not map paper {option_type} contract for strike {strike}.")
 
-    opt_row = get_archived_option_row(
-        contract,
-        trade_date=trade_date,
-        as_of_timestamp=as_of_timestamp,
-        interval=interval,
-    )
+    opt_row = get_archived_option_row(contract, trade_date=trade_date, as_of_timestamp=as_of_timestamp)
     if opt_row is None:
         raise RuntimeError(
             f"No stored option candle found for paper {option_type} {strike} "
@@ -1855,11 +1607,7 @@ def get_position_market_price(position, mode="paper", valuation_timestamp=None):
     if contract is None:
         raise RuntimeError(f"Could not map contract for open {option_type} {strike}.")
 
-    opt_row = get_archived_option_row(
-        contract,
-        trade_date=trade_date,
-        as_of_timestamp=valuation_timestamp,
-    )
+    opt_row = get_archived_option_row(contract, trade_date=trade_date, as_of_timestamp=valuation_timestamp)
     if opt_row is None:
         raise RuntimeError(
             f"No stored option candle found for open {option_type} {strike} "
@@ -1869,16 +1617,16 @@ def get_position_market_price(position, mode="paper", valuation_timestamp=None):
     premium = round(float(opt_row["close"]), 2)
     return contract, premium
 
-def calculate_position_size(capital, premium, lot_size, brokerage=20, sl_pct=None, cfg=None):
-    """Calculate the maximum full-lot position that capital can buy."""
+def calculate_position_size(capital, premium, lot_size, brokerage=20):
     available_capital = safe_float(capital, 0.0) or 0.0
     option_premium = safe_float(premium)
     per_lot_size = int(safe_float(lot_size, 0) or 0)
+    brokerage_cost = max(0.0, safe_float(brokerage, 20.0) or 20.0) * 2
 
     if available_capital <= 0 or option_premium is None or option_premium <= 0 or per_lot_size <= 0:
         return 0, 0, 0.0
 
-    per_lot_cost = option_premium * per_lot_size
+    per_lot_cost = option_premium * per_lot_size + brokerage_cost
     if per_lot_cost <= 0:
         return 0, 0, 0.0
 
@@ -1936,7 +1684,7 @@ def get_position_sizing_capital(mode, fallback_capital):
 
 def calculate_daily_loss_limit_amount(reference_capital, loss_pct):
     capital = max(0.0, safe_float(reference_capital, 0.0) or 0.0)
-    pct = max(0.0, safe_float(loss_pct, 0.0) or 0.0)
+    pct = min(MAX_DAILY_LOSS_PCT, max(0.0, safe_float(loss_pct, 0.0) or 0.0))
     return round(capital * pct / 100.0, 2)
 
 def get_dhan_response_data(response):
@@ -1991,23 +1739,19 @@ def place_live_market_order(security_id, transaction_type, quantity, tag):
     assert_dhan_success(response, f"Dhan {transaction_type} order")
     return response, get_dhan_order_id(response)
 
-def calculate_super_order_prices(entry_price):
+def calculate_super_order_prices(entry_price, risk_profile=None):
     entry = round(float(entry_price), 2)
-    if str(config.get("strategy_mode", "")).lower() in ("scalp_5s", "scalp", "5s_scalp"):
-        sl_pct = safe_float(config.get("scalp_stop_loss_pct"), 2.0) or 2.0
-        tp_pct = safe_float(config.get("scalp_take_profit_pct"), 7.0) or 7.0
-        trailing_pct = safe_float(config.get("scalp_trailing_sl_pct"), 1.0) or 1.0
-    else:
-        sl_pct = safe_float(config.get("sl_pct", 10), 10.0) or 10.0
-        tp_pct = safe_float(config.get("tp_pct", 50), 50.0) or 50.0
-        trailing_pct = safe_float(config.get("trailing_sl_pct", 0), 0.0) or 0.0
+    profile = risk_profile or get_risk_profile(config)
+    sl_pct = safe_float(profile.get("sl_pct", 10), 10.0) or 10.0
+    tp_pct = safe_float(profile.get("tp_pct", 50), 50.0) or 50.0
+    trailing_pct = safe_float(profile.get("trailing_sl_pct", 0), 0.0) or 0.0
 
     target_price = round(entry * (1 + tp_pct / 100), 2)
     stop_loss_price = round(entry * (1 - sl_pct / 100), 2)
     trailing_jump = round(entry * trailing_pct / 100, 2) if trailing_pct > 0 else 0.0
     return target_price, stop_loss_price, trailing_jump
 
-def place_live_super_order(security_id, quantity, entry_price, tag):
+def place_live_super_order(security_id, quantity, entry_price, tag, risk_profile=None):
     dhan_client = get_dhan()
     if not dhan_client:
         raise RuntimeError("Dhan credentials are not configured.")
@@ -2017,7 +1761,7 @@ def place_live_super_order(security_id, quantity, entry_price, tag):
     if qty <= 0:
         raise RuntimeError("Cannot place live super order with zero quantity.")
 
-    target_price, stop_loss_price, trailing_jump = calculate_super_order_prices(entry_price)
+    target_price, stop_loss_price, trailing_jump = calculate_super_order_prices(entry_price, risk_profile)
     response = dhan_client.place_super_order(
         security_id=str(security_id),
         exchange_segment="NSE_FNO",
@@ -2094,8 +1838,7 @@ def get_live_order_fill_price(order_id, fallback_price):
     return fallback_price, status, order
 
 def reset_bot_state(clear_trades=False):
-    if clear_trades:
-        logger.warning("Trade log clear requested during reset, but trade history is preserved by policy.")
+    global trade_log
     bot_state.update({
         "running": False,
         "status": "idle",
@@ -2110,11 +1853,13 @@ def reset_bot_state(clear_trades=False):
         "last_update": None,
         "last_live_price_update": None,
         "last_daily_reset_date": None,
-        "last_entry_signal_key": None,
     })
+    if clear_trades:
+        trade_log = []
+        save_trades()
 
 def refresh_live_open_position_prices(force=False):
-    if not bot_state.get("running") and not bot_state.get("open_position"):
+    if not bot_state.get("running"):
         return
     pos = bot_state.get("open_position") or {}
     can_refresh_live = (
@@ -2140,9 +1885,8 @@ def refresh_live_open_position_prices(force=False):
         if safe_float(bot_state.get("nifty_price")) != live_nifty:
             bot_state["nifty_price"] = live_nifty
             changed = True
-        append_scalp_tick(live_nifty, now)
     except Exception as e:
-        logger.warning("Live 5-second NIFTY refresh unavailable: %s", e)
+        logger.warning("Live 10-second NIFTY refresh unavailable: %s", e)
 
     pos = bot_state.get("open_position")
     if pos:
@@ -2162,7 +1906,7 @@ def refresh_live_open_position_prices(force=False):
                 pos["broker_position_updated_at"] = now.isoformat()
             changed = True
         except Exception as e:
-            logger.warning("Live 5-second option refresh unavailable, keeping latest paper price: %s", e)
+            logger.warning("Live 10-second option refresh unavailable, keeping latest paper price: %s", e)
 
     bot_state["last_live_price_update"] = now.isoformat()
     if changed:
@@ -2174,31 +1918,23 @@ def bot_tick():
         return
     reset_daily_metrics_if_due()
     mode = bot_state.get("mode", "paper")
-    scalp_mode = is_scalp_strategy(config.get("strategy_mode"))
     market_timestamp = None
-    signal_candles = None
 
     if mode == "live":
         try:
             price = get_live_nifty_price()
             stored_spot = get_stored_spot_history()
+            real_prices = stored_spot["close"].tail(199).tolist() if stored_spot is not None else price_history[-199:]
+            real_prices.append(price)
+            price_history.clear()
+            price_history.extend(real_prices)
             if stored_spot is not None and not stored_spot.empty:
-                signal_candles = stored_spot.tail(200).copy()
-                real_prices = signal_candles["close"].tolist()
-                price_history.clear()
-                price_history.extend(real_prices)
                 market_timestamp = stored_spot.iloc[-1]["timestamp"]
-            else:
-                real_prices = price_history[-199:]
-                real_prices.append(price)
-                price_history.clear()
-                price_history.extend(real_prices)
         except Exception as e:
             logger.warning("Live Dhan NIFTY price unavailable, using stored/simulated price: %s", e)
             stored_spot = get_stored_spot_history()
             if stored_spot is not None:
-                signal_candles = stored_spot.tail(200).copy()
-                real_prices = signal_candles["close"].tolist()
+                real_prices = stored_spot["close"].tail(200).tolist()
                 price_history.clear()
                 price_history.extend(real_prices)
                 price = round(float(real_prices[-1]), 2)
@@ -2207,30 +1943,8 @@ def bot_tick():
                 price = simulate_price_tick()
     else:
         stored_spot = get_stored_spot_history()
-        if scalp_mode and get_dhan():
-            try:
-                price = get_live_nifty_price()
-                real_prices = price_history[-199:]
-                real_prices.append(price)
-                price_history.clear()
-                price_history.extend(real_prices)
-                market_timestamp = datetime.datetime.now()
-                if stored_spot is not None and not stored_spot.empty:
-                    signal_candles = stored_spot.tail(200).copy()
-            except Exception as e:
-                logger.warning("Paper scalp live NIFTY tick unavailable, using stored/simulated price: %s", e)
-                if stored_spot is not None:
-                    signal_candles = stored_spot.tail(200).copy()
-                    real_prices = signal_candles["close"].tolist()
-                    price_history.clear()
-                    price_history.extend(real_prices)
-                    price = round(float(real_prices[-1]), 2)
-                    market_timestamp = stored_spot.iloc[-1]["timestamp"]
-                else:
-                    price = simulate_price_tick()
-        elif stored_spot is not None:
-            signal_candles = stored_spot.tail(200).copy()
-            real_prices = signal_candles["close"].tolist()
+        if stored_spot is not None:
+            real_prices = stored_spot["close"].tail(200).tolist()
             price_history.clear()
             price_history.extend(real_prices)
             price = round(float(real_prices[-1]), 2)
@@ -2240,9 +1954,8 @@ def bot_tick():
 
     bot_state["nifty_price"] = price
     bot_state["last_update"] = datetime.datetime.now().isoformat()
-    append_scalp_tick(price)
 
-    signals = compute_signals(price_history, candles=signal_candles, scalp_ticks=scalp_tick_history)
+    signals = compute_signals(price_history)
     bot_state["signals"] = signals
 
     blocked = get_blocked_reason()
@@ -2275,15 +1988,24 @@ def bot_tick():
             unrealized = round(safe_float(pos.get("unrealized"), unrealized) or unrealized, 2)
         pct_chg = (curr_premium - pos["entry_price"]) / pos["entry_price"] * 100
 
-        sl_pct  = config.get("sl_pct", 10)
-        tp_pct  = config.get("tp_pct", 30)
-        tsl_pct = config.get("trailing_sl_pct", 5)
-        is_scalp_position = pos.get("strategy_mode") == "scalp_5s"
-        scalp_breakeven_pct = safe_float(config.get("scalp_breakeven_pct"), 3.0) or 3.0
-        if is_scalp_position:
-            sl_pct = safe_float(config.get("scalp_stop_loss_pct"), 2.0) or 2.0
-            tp_pct = safe_float(config.get("scalp_take_profit_pct"), 7.0) or 7.0
-            tsl_pct = safe_float(config.get("scalp_trailing_sl_pct"), 1.0) or 1.0
+        risk_profile = {
+            "strategy_mode": str(pos.get("strategy_mode") or config.get("strategy_mode", "classic") or "classic").strip().lower(),
+            "sl_pct": normalize_percent_setting(
+                pos.get("sl_pct"),
+                get_risk_profile(config, pos.get("strategy_mode"))["sl_pct"],
+            ),
+            "tp_pct": normalize_percent_setting(
+                pos.get("tp_pct"),
+                get_risk_profile(config, pos.get("strategy_mode"))["tp_pct"],
+            ),
+            "trailing_sl_pct": normalize_percent_setting(
+                pos.get("trailing_sl_pct"),
+                get_risk_profile(config, pos.get("strategy_mode"))["trailing_sl_pct"],
+            ),
+        }
+        sl_pct  = risk_profile["sl_pct"]
+        tp_pct  = risk_profile["tp_pct"]
+        tsl_pct = risk_profile["trailing_sl_pct"]
 
         peak_price = max(
             safe_float(pos.get("peak_price")) or pos["entry_price"],
@@ -2313,18 +2035,11 @@ def bot_tick():
                 logger.warning("Could not refresh live super order %s: %s", pos.get("super_order_id"), e)
 
         broker_managed_live_exit = mode == "live" and pos.get("super_order_id")
-        if is_scalp_position and not broker_managed_live_exit:
-            scalp_breakeven_price = pos["entry_price"] * (1 + scalp_breakeven_pct / 100)
-            if peak_price >= scalp_breakeven_price:
-                bot_state["open_position"]["breakeven_armed"] = True
-                bot_state["open_position"]["breakeven_price"] = round(pos["entry_price"], 2)
-            if bot_state["open_position"].get("breakeven_armed") and curr_premium <= pos["entry_price"]:
-                exit_reason = f"Scalp breakeven exit after +{scalp_breakeven_pct}% move"
         if not exit_reason and not broker_managed_live_exit and pct_chg <= -sl_pct:
             exit_reason = f"Stop loss hit ({sl_pct}%)"
         elif not exit_reason and not broker_managed_live_exit and pct_chg >= tp_pct:
             exit_reason = f"Target hit ({tp_pct}%)"
-        elif not exit_reason and not broker_managed_live_exit and tsl_pct > 0 and peak_price > pos["entry_price"]:
+        elif not exit_reason and not broker_managed_live_exit and peak_price > pos["entry_price"]:
             trailing_stop_price = peak_price * (1 - tsl_pct / 100)
             bot_state["open_position"]["trailing_stop_price"] = round(trailing_stop_price, 2)
             if curr_premium <= trailing_stop_price:
@@ -2368,36 +2083,28 @@ def bot_tick():
             bot_state["trades_today"] += 1
             if pnl > 0:
                 bot_state["wins"] += 1
-            add_trade("EXIT", pos["option_type"], pos["strike"],
-                      pos["entry_price"], curr_premium, pos["qty"], pnl, exit_reason, {
+                add_trade("EXIT", pos["option_type"], pos["strike"],
+                          pos["entry_price"], curr_premium, pos["qty"], pnl, exit_reason, {
                           "security_id": pos.get("security_id"),
                           "entry_order_id": pos.get("entry_order_id"),
                           "super_order_id": pos.get("super_order_id"),
                           "super_order_snapshot": super_order_snapshot,
                           "exit_order_id": exit_order_id,
                           "exit_order_response": exit_order_response,
-                          "strategy_mode": pos.get("strategy_mode") or config.get("strategy_mode"),
+                          "strategy_mode": risk_profile["strategy_mode"],
+                          "sl_pct": risk_profile["sl_pct"],
+                          "tp_pct": risk_profile["tp_pct"],
+                          "trailing_sl_pct": risk_profile["trailing_sl_pct"],
                       })
             bot_state["open_position"] = None
             logger.info(f"[BOT] EXIT {pos['option_type']} {pos['strike']} pnl=₹{pnl} reason={exit_reason}")
         else:
             bot_state["open_position"]["current_price"] = curr_premium
             bot_state["open_position"]["unrealized"]    = unrealized
+            apply_risk_profile(bot_state["open_position"], risk_profile)
 
     # ── Check for new entry ──
     elif not blocked and signals.get("selected") in ("bullish", "bearish"):
-        selected_source = signals.get("selected_source")
-        signal_detail = signals.get(selected_source, {}) if selected_source in ("ema_5_39", "scalp_5s") else {}
-        signal_key = "|".join(str(part or "") for part in (
-            selected_source,
-            signals.get("selected"),
-            signal_detail.get("entry_type"),
-            signal_detail.get("signal_timestamp") or market_timestamp,
-        ))
-        if signal_key and bot_state.get("last_entry_signal_key") == signal_key:
-            bot_state["blocked_reason"] = "Already traded this signal candle"
-            return
-
         opt_cfg = config.get("option_type", "AUTO")
         if opt_cfg == "CE":
             option_type = "CE"
@@ -2455,8 +2162,6 @@ def bot_tick():
             available_capital,
             premium,
             lot_size,
-            sl_pct=config.get("sl_pct"),
-            cfg=config,
         )
         if affordable_lots <= 0 or qty <= 0:
             bot_state["blocked_reason"] = (
@@ -2478,6 +2183,8 @@ def bot_tick():
         entry_order_id = None
         entry_order_status = None
         super_order_prices = {}
+        strategy_mode = str(config.get("strategy_mode", "classic") or "classic").strip().lower()
+        entry_risk_profile = get_risk_profile(config, strategy_mode)
         if mode == "live":
             try:
                 tag = f"niftybot-entry-{int(time.time())}"
@@ -2486,6 +2193,7 @@ def bot_tick():
                     qty,
                     premium,
                     tag,
+                    entry_risk_profile,
                 )
                 entry_order_status = get_dhan_response_data(entry_order_response).get("orderStatus")
                 logger.info("[LIVE] SUPER BUY %s %s qty=%s order_id=%s target=%s stop=%s trail=%s status=%s",
@@ -2512,9 +2220,6 @@ def bot_tick():
             "lot_size": lot_size,
             "sizing_capital": available_capital,
             "sizing_capital_source": capital_source,
-            "per_lot_cost": per_lot_cost,
-            "strategy_mode": signals.get("selected_source"),
-            "entry_signal": signal_detail,
             "unrealized": 0.0,
             "entry_time": datetime.datetime.now().isoformat(),
             "entry_order_id": entry_order_id,
@@ -2522,6 +2227,10 @@ def bot_tick():
             "entry_order_response": entry_order_response,
             "super_order_id": entry_order_id,
             "super_order_prices": super_order_prices,
+            "strategy_mode": entry_risk_profile["strategy_mode"],
+            "sl_pct": entry_risk_profile["sl_pct"],
+            "tp_pct": entry_risk_profile["tp_pct"],
+            "trailing_sl_pct": entry_risk_profile["trailing_sl_pct"],
         }
         add_trade("ENTRY", option_type, strike, premium, None, qty, 0,
                   f"Signal: {signals['selected']} ({signals.get('selected_source', 'classic')})", {
@@ -2529,16 +2238,12 @@ def bot_tick():
                       "entry_order_id": entry_order_id,
                       "super_order_id": entry_order_id,
                       "super_order_prices": super_order_prices,
+                      "strategy_mode": entry_risk_profile["strategy_mode"],
+                      "sl_pct": entry_risk_profile["sl_pct"],
+                      "tp_pct": entry_risk_profile["tp_pct"],
+                      "trailing_sl_pct": entry_risk_profile["trailing_sl_pct"],
                       "entry_order_response": entry_order_response,
-                      "lots": affordable_lots,
-                      "lot_size": lot_size,
-                      "sizing_capital": available_capital,
-                      "sizing_capital_source": capital_source,
-                      "per_lot_cost": per_lot_cost,
-                      "strategy_mode": signals.get("selected_source"),
-                      "entry_signal": signal_detail,
                   })
-        bot_state["last_entry_signal_key"] = signal_key
         logger.info(f"[BOT] ENTRY {option_type} {strike} @ ₹{premium}")
 
     bot_state["status"] = "running"
@@ -2550,20 +2255,15 @@ def bot_loop():
             bot_tick()
         except Exception as e:
             logger.error(f"Bot tick error: {e}")
-        if (
-            bot_state.get("mode") == "live" or
-            bot_state.get("open_position") or
-            str(config.get("strategy_mode", "")).lower() in ("scalp_5s", "scalp", "5s_scalp")
-        ):
+        if bot_state.get("mode") == "live":
             time.sleep(LIVE_PRICE_REFRESH_SECONDS)
         else:
             time.sleep(seconds_until_next_interval_bar(interval))
 
-def load_spot_archive(start_date, end_date, interval=None):
-    path = selected_spot_path(interval)
-    if not os.path.exists(path):
+def load_spot_archive(start_date, end_date):
+    if not os.path.exists(DHAN_SPOT_5M_FILE):
         return pd.DataFrame()
-    frame = pd.read_csv(path)
+    frame = pd.read_csv(DHAN_SPOT_5M_FILE)
     frame["timestamp"] = pd.to_datetime(frame["timestamp"], errors="coerce")
     frame = frame.dropna(subset=["timestamp"]).sort_values("timestamp")
     mask = (
@@ -2572,23 +2272,30 @@ def load_spot_archive(start_date, end_date, interval=None):
     )
     return frame.loc[mask].reset_index(drop=True)
 
-def load_option_archive(contract, interval=None):
-    path = contract_archive_path(contract, interval=normalize_candle_interval(interval))
+def load_option_archive(contract):
+    global option_archive_cache
+    path = contract_archive_path(contract)
+    security_id = str(contract["SEM_SMST_SECURITY_ID"])
+    mtime = os.path.getmtime(path) if os.path.exists(path) else None
+    cached = option_archive_cache.get(security_id)
+    if cached and cached.get("mtime") == mtime:
+        return cached["frame"]
     if not os.path.exists(path):
+        option_archive_cache[security_id] = {"mtime": None, "frame": pd.DataFrame()}
         return pd.DataFrame()
     frame = pd.read_csv(path)
     frame["timestamp"] = pd.to_datetime(frame["timestamp"], errors="coerce")
     frame = frame.dropna(subset=["timestamp"]).sort_values("timestamp").drop_duplicates(subset=["timestamp"], keep="last")
-    return frame.reset_index(drop=True)
+    frame = frame.reset_index(drop=True)
+    option_archive_cache[security_id] = {"mtime": mtime, "frame": frame.set_index("timestamp")}
+    return option_archive_cache[security_id]["frame"]
 
-def get_option_row(option_cache, contract, timestamp, interval=None):
+def get_option_row(option_cache, contract, timestamp):
     security_id = str(contract["SEM_SMST_SECURITY_ID"])
-    interval = normalize_candle_interval(interval)
-    cache_key = f"{security_id}:{interval}"
-    if cache_key not in option_cache:
-        frame = load_option_archive(contract, interval=interval)
-        option_cache[cache_key] = frame.set_index("timestamp") if not frame.empty else pd.DataFrame()
-    frame = option_cache[cache_key]
+    if security_id not in option_cache:
+        frame = load_option_archive(contract)
+        option_cache[security_id] = frame if not frame.empty else pd.DataFrame()
+    frame = option_cache[security_id]
     if frame.empty or timestamp not in frame.index:
         return None
     row = frame.loc[timestamp]
@@ -2596,13 +2303,15 @@ def get_option_row(option_cache, contract, timestamp, interval=None):
         row = row.iloc[-1]
     return row
 
-def build_enriched_atm_rows(frame, interval=None):
-    interval = normalize_candle_interval(interval)
+def build_enriched_atm_rows(frame):
     option_cache = {}
     contract_cache = {}
     enriched_rows = []
 
     def add_option_snapshot(enriched, trade_date, timestamp, strike, option_type, prefix):
+        strike = safe_float(strike)
+        if strike is None:
+            return
         cache_key = (trade_date.isoformat(), strike, option_type)
         if cache_key not in contract_cache:
             contract_cache[cache_key] = lookup_nifty_option_contract(trade_date, strike, option_type)
@@ -2612,10 +2321,10 @@ def build_enriched_atm_rows(frame, interval=None):
 
         enriched[f"{prefix}_symbol"] = contract.get("SEM_TRADING_SYMBOL")
         enriched[f"{prefix}_security_id"] = str(contract.get("SEM_SMST_SECURITY_ID"))
-        enriched[f"{prefix}_strike"] = strike
+        enriched[f"{prefix}_strike"] = int(round(strike))
         enriched[f"{prefix}_expiry"] = pd.to_datetime(contract["SEM_EXPIRY_DATE"]).date().isoformat()
 
-        option_row = get_option_row(option_cache, contract, timestamp, interval=interval)
+        option_row = get_option_row(option_cache, contract, timestamp)
         if option_row is None:
             return
 
@@ -2627,7 +2336,10 @@ def build_enriched_atm_rows(frame, interval=None):
     for _, row in frame.iterrows():
         timestamp = row["timestamp"]
         trade_date = timestamp.date()
+        close_price = safe_float(row.get("close"))
         strike = safe_float(row.get("atm_strike"))
+        if strike is None and close_price is not None:
+          strike = get_atm_strike(close_price)
 
         enriched = row.to_dict()
         enriched["timestamp"] = timestamp.strftime("%Y-%m-%d %H:%M:%S")
@@ -2641,11 +2353,6 @@ def build_enriched_atm_rows(frame, interval=None):
 
         for option_type, prefix in (("CE", "ce"), ("PE", "pe")):
             add_option_snapshot(enriched, trade_date, timestamp, strike, option_type, prefix)
-
-        add_option_snapshot(enriched, trade_date, timestamp, strike - 50, "CE", "itm_ce")
-        add_option_snapshot(enriched, trade_date, timestamp, strike + 50, "PE", "itm_pe")
-        add_option_snapshot(enriched, trade_date, timestamp, strike + 50, "CE", "otm_ce")
-        add_option_snapshot(enriched, trade_date, timestamp, strike - 50, "PE", "otm_pe")
 
         enriched_rows.append(enriched)
 
@@ -2664,24 +2371,17 @@ def run_option_archive_backtest(params):
         "ma_slow",
         "breakout_bars",
         "strategy_mode",
-        "strike_type",
-        "candle_interval",
-        "scalp_continuous_mode",
-        "scalp_lookback_ticks",
-        "scalp_confirm_ticks",
-        "scalp_min_trend_points",
-        "scalp_momentum_points",
-        "scalp_breakeven_pct",
-        "scalp_stop_loss_pct",
-        "scalp_take_profit_pct",
-        "scalp_trailing_sl_pct",
         "pullback_lookback_bars",
         "pullback_ema_buffer_pct",
+        "scalping_lookback_bars",
+        "scalping_ema_buffer_pct",
+        "scalping_sl_pct",
+        "scalping_tp_pct",
+        "scalping_trailing_sl_pct",
         "signal_logic",
         "use_breakout",
         "use_rsi",
         "use_ma",
-        "candle_interval",
     ):
         if key in params and params.get(key) not in (None, ""):
             bt_cfg[key] = params.get(key)
@@ -2690,10 +2390,11 @@ def run_option_archive_backtest(params):
     brokerage = params.get("brokerage", 20)
     from_date = parse_iso_date(params.get("from_date"), datetime.date.today())
     to_date = parse_iso_date(params.get("to_date"), datetime.date.today())
-    sl_pct = params.get("sl_pct", bt_cfg.get("sl_pct", 20)) / 100
-    tp_pct = params.get("tp_pct", bt_cfg.get("tp_pct", 40)) / 100
-    trailing_sl_pct = params.get("trailing_sl_pct", bt_cfg.get("trailing_sl_pct", 5)) / 100
     max_daily_loss_pct = params.get("max_daily_loss_pct", bt_cfg.get("max_daily_loss_pct", 10))
+    bt_risk_cfg = get_risk_profile(bt_cfg, bt_cfg.get("strategy_mode"))
+    sl_pct = bt_risk_cfg["sl_pct"] / 100
+    tp_pct = bt_risk_cfg["tp_pct"] / 100
+    trailing_sl_pct = bt_risk_cfg["trailing_sl_pct"] / 100
     lot_size = bt_cfg.get("lot_size", 65)
     entry_start_h, entry_start_m = map(int, str(bt_cfg.get("entry_start", "09:35")).split(":"))
     entry_end_h, entry_end_m = map(int, str(bt_cfg.get("entry_end", "14:30")).split(":"))
@@ -2704,11 +2405,10 @@ def run_option_archive_backtest(params):
     force_exit_time = datetime.time(force_h, force_m)
 
     warmup_days = max(10, int(bt_cfg.get("backtest_warmup_days", 10) or 10))
-    candle_interval = normalize_candle_interval(bt_cfg.get("candle_interval"))
-    spot_df = load_spot_archive(from_date - datetime.timedelta(days=warmup_days), to_date, interval=candle_interval)
+    spot_df = load_spot_archive(from_date - datetime.timedelta(days=warmup_days), to_date)
     if spot_df.empty:
         return {
-            "error": f"No stored Dhan {candle_interval}-minute spot data available for the selected range. Keep the collector running after enabling Dhan Data APIs."
+            "error": "No stored Dhan 5-minute spot data available for the selected range. Keep the collector running after enabling Dhan Data APIs."
         }
 
     option_cache = {}
@@ -2732,7 +2432,7 @@ def run_option_archive_backtest(params):
             close_history.pop(0)
 
         if position is not None:
-            opt_row = get_option_row(option_cache, position["contract"], bar_ts, interval=candle_interval)
+            opt_row = get_option_row(option_cache, position["contract"], bar_ts)
             if opt_row is not None:
                 curr_option_price = round(safe_float(opt_row["close"], position["entry_price"]) or position["entry_price"], 2)
                 peak_price = max(position.get("peak_price", position["entry_price"]), curr_option_price)
@@ -2778,6 +2478,10 @@ def run_option_archive_backtest(params):
                         "spot_entry": round(position["spot_entry"], 2),
                         "spot_close": round(safe_float(bar["close"]), 2),
                         "signal": position["signal"],
+                        "strategy_mode": position.get("strategy_mode"),
+                        "sl_pct": position.get("sl_pct"),
+                        "tp_pct": position.get("tp_pct"),
+                        "trailing_sl_pct": position.get("trailing_sl_pct"),
                     })
                     position = None
                 else:
@@ -2786,8 +2490,7 @@ def run_option_archive_backtest(params):
         if position is not None or len(close_history) < warmup:
             continue
 
-        signal_candles = spot_df.iloc[:idx + 1].tail(200).copy()
-        signals = compute_signals(close_history, bt_cfg, candles=signal_candles)
+        signals = compute_signals(close_history, bt_cfg)
         combined = signals.get("selected", signals.get("combined"))
         if combined not in ("bullish", "bearish"):
             continue
@@ -2808,7 +2511,7 @@ def run_option_archive_backtest(params):
         if contract is None:
             continue
 
-        opt_row = get_option_row(option_cache, contract, next_ts, interval=candle_interval)
+        opt_row = get_option_row(option_cache, contract, next_ts)
         if opt_row is None:
             continue
 
@@ -2821,8 +2524,6 @@ def run_option_archive_backtest(params):
             entry_price,
             lot_size,
             brokerage=brokerage,
-            sl_pct=bt_cfg.get("sl_pct"),
-            cfg=bt_cfg,
         )
         if affordable_lots <= 0:
             continue
@@ -2838,6 +2539,10 @@ def run_option_archive_backtest(params):
             "qty": qty,
             "peak_price": entry_price,
             "signal": combined,
+            "strategy_mode": bt_risk_cfg["strategy_mode"],
+            "sl_pct": bt_risk_cfg["sl_pct"],
+            "tp_pct": bt_risk_cfg["tp_pct"],
+            "trailing_sl_pct": bt_risk_cfg["trailing_sl_pct"],
         }
 
     n = len(trades_list)
@@ -2884,7 +2589,6 @@ def run_option_archive_backtest(params):
         "pnl_series": pnl_series[-50:],
         "trades": trades_list,
         "data_source": DHAN_DATA_DIR,
-        "candle_interval": candle_interval,
         "from_date": from_date.isoformat(),
         "to_date": to_date.isoformat(),
         "config_used": {
@@ -2901,7 +2605,6 @@ def run_option_archive_backtest(params):
             "breakout_bars": bt_cfg.get("breakout_bars"),
             "signal_logic": bt_cfg.get("signal_logic"),
             "strategy_mode": bt_cfg.get("strategy_mode"),
-            "candle_interval": candle_interval,
             "pullback_lookback_bars": bt_cfg.get("pullback_lookback_bars"),
             "pullback_ema_buffer_pct": bt_cfg.get("pullback_ema_buffer_pct"),
             "use_breakout": bt_cfg.get("use_breakout"),
@@ -2945,14 +2648,13 @@ def api_atm_data():
     limit = min(int(request.args.get("limit", 100)), 200)
     page = max(1, int(request.args.get("page", 1)))
     page_size = min(max(1, int(request.args.get("page_size", 20))), 100)
-    interval = normalize_candle_interval(request.args.get("interval") or config.get("candle_interval"))
-    path = selected_atm_path(interval)
+    path = DATA_ATM_5M_FILE if os.path.exists(DATA_ATM_5M_FILE) else ATM_SPOT_5M_FILE
     if not os.path.exists(path):
-        return jsonify({"ok": False, "rows": [], "msg": f"No stored ATM {interval}-minute data found yet."})
+        return jsonify({"ok": False, "rows": [], "msg": "No stored ATM 5-minute data found yet."})
 
     df = pd.read_csv(path)
     if df.empty:
-        return jsonify({"ok": False, "rows": [], "msg": f"ATM {interval}-minute data file is empty."})
+        return jsonify({"ok": False, "rows": [], "msg": "ATM 5-minute data file is empty."})
 
     if "timestamp" in df.columns:
         df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
@@ -2964,8 +2666,8 @@ def api_atm_data():
     page_end = max(total_rows - ((page - 1) * page_size), 0)
     page_start = max(page_end - page_size, 0)
 
-    rows = build_enriched_atm_rows(df.tail(limit), interval=interval)
-    page_rows = build_enriched_atm_rows(df.iloc[page_start:page_end], interval=interval)
+    rows = build_enriched_atm_rows(df.tail(limit))
+    page_rows = build_enriched_atm_rows(df.iloc[page_start:page_end])
     latest = rows[-1] if rows else None
     return jsonify({
         "ok": True,
@@ -2973,7 +2675,6 @@ def api_atm_data():
         "page_rows": page_rows,
         "count": total_rows,
         "file": path,
-        "interval": interval,
         "latest": latest,
         "pagination": {
             "page": page,
@@ -2988,101 +2689,8 @@ def api_atm_data():
 @app.route("/api/trades")
 def api_trades():
     limit = int(request.args.get("limit", 50))
-    strategy = request.args.get("strategy") or config.get("strategy_mode")
-    selected_log = get_strategy_trade_log(strategy)
-    return jsonify(selected_log[:limit])
-
-@app.route("/api/journal")
-def api_journal():
-    month_value = request.args.get("month") or datetime.date.today().strftime("%Y-%m")
-    try:
-        month_start = datetime.datetime.strptime(month_value, "%Y-%m").date().replace(day=1)
-    except Exception:
-        month_start = datetime.date.today().replace(day=1)
-    if month_start.month == 12:
-        next_month = month_start.replace(year=month_start.year + 1, month=1)
-    else:
-        next_month = month_start.replace(month=month_start.month + 1)
-
-    sync_daily_journal_csv()
-    csv_rows = load_daily_journal_csv()
-    daily = {}
-    for row in csv_rows:
-        row_date = parse_iso_date(str(row.get("date", ""))[:10], fallback=None)
-        if row_date is None or row_date < month_start or row_date >= next_month:
-            continue
-        day_key = row_date.isoformat()
-        pnl = round(safe_float(row.get("pnl"), 0.0) or 0.0, 2)
-        daily[day_key] = {
-            "date": day_key,
-            "pnl": pnl,
-            "entries": int(safe_float(row.get("entries"), 0) or 0),
-            "exits": int(safe_float(row.get("closed_trades"), 0) or 0),
-            "closed_trades": int(safe_float(row.get("closed_trades"), 0) or 0),
-            "wins": int(safe_float(row.get("wins"), 0) or 0),
-            "losses": int(safe_float(row.get("losses"), 0) or 0),
-            "normal": int(safe_float(row.get("normal_trades"), 0) or 0),
-            "scalp_5s": int(safe_float(row.get("scalp_5s_trades"), 0) or 0),
-            "total_trades": int(safe_float(row.get("total_trades"), 0) or 0),
-            "status": str(row.get("status") or ("profit" if pnl > 0 else "loss" if pnl < 0 else "flat")),
-        }
-
-    all_trades = []
-    for source, log in (("normal", trade_log), ("scalp_5s", scalp_trade_log)):
-        for trade in log:
-            if not isinstance(trade, dict):
-                continue
-            trade_date = parse_iso_date(str(trade.get("timestamp", ""))[:10], fallback=None)
-            if trade_date is None or trade_date < month_start or trade_date >= next_month:
-                continue
-            enriched = dict(trade)
-            enriched["journal_source"] = source
-            all_trades.append(enriched)
-
-    days = []
-    cur = month_start
-    while cur < next_month:
-        item = daily.get(cur.isoformat(), {
-            "date": cur.isoformat(),
-            "pnl": 0.0,
-            "entries": 0,
-            "exits": 0,
-            "closed_trades": 0,
-            "wins": 0,
-            "losses": 0,
-            "normal": 0,
-            "scalp_5s": 0,
-            "total_trades": 0,
-            "status": "flat",
-        })
-        item["day"] = cur.day
-        days.append(item)
-        cur += datetime.timedelta(days=1)
-
-    total_pnl = round(sum(day["pnl"] for day in days), 2)
-    total_exits = sum(day["exits"] for day in days)
-    wins = sum(day["wins"] for day in days)
-    return jsonify({
-        "ok": True,
-        "month": month_start.strftime("%Y-%m"),
-        "month_label": month_start.strftime("%B, %Y"),
-        "start_weekday": month_start.weekday(),
-        "days": days,
-        "summary": {
-            "pnl": total_pnl,
-            "entries": sum(day["entries"] for day in days),
-            "exits": total_exits,
-            "wins": wins,
-            "losses": sum(day["losses"] for day in days),
-            "win_rate": round(wins / total_exits * 100, 1) if total_exits else 0.0,
-            "csv_file": JOURNAL_DAILY_CSV_FILE,
-        },
-        "recent_trades": sorted(
-            all_trades,
-            key=lambda t: str(t.get("timestamp", "")),
-            reverse=True,
-        )[:20],
-    })
+    load_trades()
+    return jsonify(trade_log[:limit])
 
 @app.route("/api/config", methods=["GET"])
 def api_config_get():
@@ -3092,14 +2700,23 @@ def api_config_get():
 def api_config_post():
     global dhan
     data = request.get_json()
+    if "max_daily_loss_pct" in data:
+        data["max_daily_loss_pct"] = min(MAX_DAILY_LOSS_PCT, max(0, int(safe_float(data.get("max_daily_loss_pct"), 10) or 10)))
+    if "sl_pct" in data:
+        data["sl_pct"] = normalize_percent_setting(data.get("sl_pct"), config.get("sl_pct", 12), 0.0, 100.0)
+    if "tp_pct" in data:
+        data["tp_pct"] = normalize_percent_setting(data.get("tp_pct"), config.get("tp_pct", 24), 0.0, 500.0)
+    if "trailing_sl_pct" in data:
+        data["trailing_sl_pct"] = normalize_percent_setting(data.get("trailing_sl_pct"), config.get("trailing_sl_pct", 2), 0.0, 100.0)
+    if "scalping_sl_pct" in data:
+        data["scalping_sl_pct"] = normalize_percent_setting(data.get("scalping_sl_pct"), config.get("scalping_sl_pct", 2), 0.0, 100.0)
+    if "scalping_tp_pct" in data:
+        data["scalping_tp_pct"] = normalize_percent_setting(data.get("scalping_tp_pct"), config.get("scalping_tp_pct", 7), 0.0, 500.0)
+    if "scalping_trailing_sl_pct" in data:
+        data["scalping_trailing_sl_pct"] = normalize_percent_setting(data.get("scalping_trailing_sl_pct"), config.get("scalping_trailing_sl_pct", 1), 0.0, 100.0)
     credentials_changed = any(k in data for k in ("dhan_client_id", "dhan_access_token"))
     config.update(data)
-    if "candle_interval" in data:
-        config["candle_interval"] = normalize_candle_interval(config.get("candle_interval"))
     save_config()
-    if "strategy_mode" in data and not bot_state.get("running"):
-        restore_bot_metrics_from_trades()
-        restore_open_position_from_trades()
     if credentials_changed:
         dhan = None
     return jsonify({"ok": True, "config": config})
@@ -3171,7 +2788,10 @@ def api_bot_stop():
                       "entry_order_id": pos.get("entry_order_id"),
                       "exit_order_id": exit_order_id,
                       "exit_order_response": exit_order_response,
-                      "strategy_mode": pos.get("strategy_mode") or config.get("strategy_mode"),
+                      "strategy_mode": pos.get("strategy_mode"),
+                      "sl_pct": pos.get("sl_pct"),
+                      "tp_pct": pos.get("tp_pct"),
+                      "trailing_sl_pct": pos.get("trailing_sl_pct"),
                   })
         bot_state["open_position"] = None
     bot_state["running"] = False
@@ -3181,7 +2801,7 @@ def api_bot_stop():
 
 @app.route("/api/bot/reset", methods=["POST"])
 def api_bot_reset():
-    reset_bot_state(clear_trades=False)
+    reset_bot_state()
     return jsonify({"ok": True})
 
 @app.route("/api/backtest", methods=["POST"])
@@ -3203,15 +2823,11 @@ def api_backtest():
         "strategy_mode",
         "pullback_lookback_bars",
         "pullback_ema_buffer_pct",
-        "scalp_continuous_mode",
-        "scalp_lookback_ticks",
-        "scalp_confirm_ticks",
-        "scalp_min_trend_points",
-        "scalp_momentum_points",
-        "scalp_breakeven_pct",
-        "scalp_stop_loss_pct",
-        "scalp_take_profit_pct",
-        "scalp_trailing_sl_pct",
+        "scalping_lookback_bars",
+        "scalping_ema_buffer_pct",
+        "scalping_sl_pct",
+        "scalping_tp_pct",
+        "scalping_trailing_sl_pct",
         "signal_logic",
         "use_breakout",
         "use_rsi",
@@ -3219,6 +2835,7 @@ def api_backtest():
     ):
         if key not in params or params.get(key) in (None, ""):
             params[key] = config.get(key)
+    params["max_daily_loss_pct"] = min(MAX_DAILY_LOSS_PCT, max(0, int(safe_float(params.get("max_daily_loss_pct"), 10) or 10)))
     if "capital" not in params or params.get("capital") in (None, ""):
         params["capital"] = config.get("initial_capital", 10000)
     bt_results = run_backtest_engine(params)
