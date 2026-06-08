@@ -830,6 +830,7 @@ const atmPageSize = 20;
 let journalTrades = [];
 let journalViewDate = new Date();
 let journalInitialized = false;
+let lastBotState = null;
 let backtestTradePage = 1;
 const backtestTradePageSize = 100;
 let backtestTrades = [];
@@ -898,7 +899,7 @@ function updatePriceCharts(price) {
   const t = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   priceHistory.push(price);
   if (priceHistory.length > 80) priceHistory.shift();
-  const labels = priceHistory.map((_, i) => i % 15 === 0 ? new Date(Date.now() - (priceHistory.length - i) * 3000).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '');
+  const labels = priceHistory.map((_, i) => i % 15 === 0 ? new Date(Date.now() - (priceHistory.length - i) * 5000).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '');
   [priceChart, signalChart].forEach(c => { if (!c) return; c.data.labels = labels; c.data.datasets[0].data = [...priceHistory]; c.update('none'); });
 }
 function updatePaperChart(pnl) {
@@ -978,6 +979,41 @@ function updateOptionCharts(rows, latest) {
   updateOptionTile(latest, 'itm_pe', '1 ITM PE', 'dash-itm-pe-price', 'dash-itm-pe-meta');
   updateOptionTile(latest, 'otm_ce', '1 OTM CE', 'dash-otm-ce-price', 'dash-otm-ce-meta');
   updateOptionTile(latest, 'otm_pe', '1 OTM PE', 'dash-otm-pe-price', 'dash-otm-pe-meta');
+}
+
+function updateLiveMarketTiles(snapshot, state) {
+  const live = snapshot || {};
+  const legs = live.legs || {};
+  const legList = Object.values(legs).filter(Boolean);
+  const livePrice = live.nifty_price != null ? Number(live.nifty_price) : Number(state?.nifty_price || lastPrice);
+  if (!Number.isNaN(livePrice) && livePrice > 0) {
+    lastPrice = livePrice;
+    const niftyEl = document.getElementById('dash-nifty');
+    const timeEl = document.getElementById('dash-time');
+    if (niftyEl) niftyEl.textContent = livePrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (timeEl) timeEl.textContent = live.timestamp ? fmtDateTime(live.timestamp) : (state?.last_update ? fmtDateTime(state.last_update) : '—');
+  }
+
+  const tileDefs = [
+    ['atm_ce', 'ATM CE', 'dash-ce-price', 'dash-ce-meta', ['ce']],
+    ['atm_pe', 'ATM PE', 'dash-pe-price', 'dash-pe-meta', ['pe']],
+    ['1_itm_ce', '1 ITM CE', 'dash-itm-ce-price', 'dash-itm-ce-meta', ['itm_ce', '1_atm_ce']],
+    ['1_itm_pe', '1 ITM PE', 'dash-itm-pe-price', 'dash-itm-pe-meta', ['itm_pe', '1_atm_pe']],
+    ['1_otm_ce', '1 OTM CE', 'dash-otm-ce-price', 'dash-otm-ce-meta', ['otm_ce']],
+    ['1_otm_pe', '1 OTM PE', 'dash-otm-pe-price', 'dash-otm-pe-meta', ['otm_pe']],
+  ];
+
+  tileDefs.forEach(([prefix, fallbackTitle, priceId, metaId, aliases]) => {
+    const wanted = new Set([prefix, ...(aliases || [])]);
+    const leg = legs[prefix] || legList.find(item => wanted.has(item.prefix));
+    const priceEl = document.getElementById(priceId);
+    const metaEl = document.getElementById(metaId);
+    if (!priceEl || !metaEl || !leg || leg.price == null) return;
+    priceEl.textContent = '₹' + Number(leg.price).toFixed(2);
+    const symbol = leg.symbol || fallbackTitle;
+    const strike = leg.strike ?? '--';
+    metaEl.textContent = `${symbol} | Strike ${strike} | Live ${live.timestamp ? fmtDateTime(live.timestamp) : ''}`;
+  });
 }
 function fmtRs(v) {
   const n = Number(v || 0);
@@ -1184,6 +1220,7 @@ async function pollState() {
   try {
     const res = await fetch(API + '/api/state');
     const s = await res.json();
+    lastBotState = s;
     updateDashboard(s);
     updatePaperPanel(s);
     updateSignalPanel(s);
@@ -1267,6 +1304,7 @@ async function refreshStoredDataPanel() {
     } else {
       updateOptionCharts([], data.latest);
     }
+    updateLiveMarketTiles(lastBotState?.market_snapshot || null, lastBotState || null);
 
     document.getElementById('atm-meta').textContent = data.latest
       ? `Latest stored bar: ${data.latest.timestamp} | CE ${data.latest.ce_symbol || '--'}: ${data.latest.ce_close != null ? Number(data.latest.ce_close).toFixed(2) : 'NA'} | PE ${data.latest.pe_symbol || '--'}: ${data.latest.pe_close != null ? Number(data.latest.pe_close).toFixed(2) : 'NA'}`
@@ -1299,7 +1337,8 @@ function changeAtmPage(delta) {
 }
 
 function updateDashboard(s) {
-  const price = s.nifty_price || lastPrice;
+  updateLiveMarketTiles(s.market_snapshot || null, s);
+  const price = s.market_snapshot?.nifty_price || s.nifty_price || lastPrice;
   lastPrice = price;
   const chg = price - 24150;
 
@@ -1332,7 +1371,10 @@ function updateDashboard(s) {
     op.textContent = s.open_position.option_type;
     op.className = 'metric-value';
     const updatedAt = fmtDateTime(s.open_position.broker_position_updated_at || s.last_live_price_update || s.last_update);
-    document.getElementById('d-open-sub').textContent = `Strike ${s.open_position.strike} | ₹${(s.open_position.unrealized || 0).toFixed(0)} | Updated ${updatedAt}`;
+    const slVal = s.open_position.sl_value != null ? `SL ₹${Number(s.open_position.sl_value).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}` : '';
+    const tpVal = s.open_position.tp_value != null ? `TP ₹${Number(s.open_position.tp_value).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}` : '';
+    const extra = (slVal || tpVal) ? `${slVal} ${tpVal}`.trim() + ' | ' : '';
+    document.getElementById('d-open-sub').textContent = `Strike ${s.open_position.strike} | ₹${(s.open_position.unrealized || 0).toFixed(0)} | ${extra}Updated ${updatedAt}`;
   } else {
     op.textContent = 'None'; op.className = 'metric-value neutral';
     document.getElementById('d-open-sub').textContent = '—';
@@ -1420,6 +1462,12 @@ function updatePaperPanel(s) {
     const unreal = p.unrealized || 0;
     const pnlSource = p.pnl_source || 'Live LTP';
     const refreshedAt = fmtDateTime(p.broker_position_updated_at || s.last_live_price_update || s.last_update);
+    const slText = p.sl_value != null
+      ? `₹${Number(p.sl_value).toFixed(2)}${p.sl_pct != null ? ` (${Number(p.sl_pct).toFixed(1)}%)` : ''}`
+      : '--';
+    const tpText = p.tp_value != null
+      ? `₹${Number(p.tp_value).toFixed(2)}${p.tp_pct != null ? ` (${Number(p.tp_pct).toFixed(1)}%)` : ''}`
+      : '--';
     posEl.innerHTML = `<div class="position-card">
       <div class="pos-header">
         <span class="badge badge-${(p.option_type || '').toLowerCase() || 'unknown'}">${p.option_type || '-'}</span>
@@ -1427,6 +1475,8 @@ function updatePaperPanel(s) {
       </div>
       <div class="pos-row"><span class="pos-key">Entry price</span><span class="pos-val">₹${p.entry_price}</span></div>
       <div class="pos-row"><span class="pos-key">Current price</span><span class="pos-val">₹${(p.current_price || p.entry_price).toFixed(2)}</span></div>
+      <div class="pos-row"><span class="pos-key">Stop loss</span><span class="pos-val pnl-neg">${slText}</span></div>
+      <div class="pos-row"><span class="pos-key">Target</span><span class="pos-val pnl-pos">${tpText}</span></div>
       <div class="pos-row"><span class="pos-key">Current price updated</span><span class="pos-val">${refreshedAt}</span></div>
       <div class="pos-row"><span class="pos-key">Qty</span><span class="pos-val">${p.qty}</span></div>
       <div class="pos-row"><span class="pos-key">P&L source</span><span class="pos-val">${pnlSource}</span></div>
@@ -1787,7 +1837,7 @@ window.onload = () => {
   pollState(); pollTrades();
   pollDhanConnection();
   loadAtmData();
-  setInterval(pollState, 10000);
+  setInterval(pollState, 5000);
   setInterval(pollTrades, 5000);
   setInterval(pollDhanConnection, 15000);
   setInterval(loadAtmData, 5000);

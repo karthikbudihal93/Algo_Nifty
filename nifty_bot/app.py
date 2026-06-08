@@ -56,6 +56,8 @@ bot_state = {
     },
     "last_update": None,
     "last_live_price_update": None,
+    "market_snapshot": None,
+    "market_snapshot_updated_at": None,
     "last_daily_reset_date": None,
     "blocked_reason": None
 }
@@ -70,6 +72,10 @@ option_contract_index = {}
 nearest_expiry_cache = {}
 option_archive_cache = {}
 ltp_rate_limit_until = {}
+latest_live_market_snapshot = None
+latest_live_market_snapshot_at = None
+latest_live_expiry = None
+live_data_lock = threading.Lock()
 
 collector_state = {
     "running": False,
@@ -96,6 +102,10 @@ DHAN_SECURITY_MASTER_FILE = os.path.join(DHAN_DATA_DIR, "security_id_list.csv")
 DHAN_SPOT_5M_FILE = os.path.join(DHAN_DATA_DIR, "nifty_spot_5m.csv")
 ATM_SPOT_5M_FILE = os.path.join(DHAN_DATA_DIR, "nifty_atm_5m.csv")
 DHAN_OPTIONS_DIR = os.path.join(DHAN_DATA_DIR, "options")
+LIVE_OPTION_TICKS_FILE = os.path.join(DHAN_DATA_DIR, "nifty_option_live_ticks.csv")
+LIVE_OPTION_CANDLES_3M_FILE = os.path.join(DHAN_DATA_DIR, "nifty_option_live_3m.csv")
+LIVE_OPTION_CANDLES_5M_FILE = os.path.join(DHAN_DATA_DIR, "nifty_option_live_5m.csv")
+LIVE_PNL_TICKS_FILE = os.path.join(DHAN_DATA_DIR, "nifty_option_live_pnl.csv")
 DATA_SPOT_5M_FILE = os.path.join(DATA_DIR, "nifty_spot_5m.csv")
 DATA_ATM_5M_FILE = os.path.join(DATA_DIR, "nifty_atm_5m.csv")
 DHAN_RENEW_URL = "https://api.dhan.co/v2/RenewToken"
@@ -141,6 +151,7 @@ DEFAULT_CONFIG = {
     "dhan_client_id": "",
     "dhan_access_token": "",
     "dhan_token_refresh_interval_seconds": 43200,
+    "live_price_poll_interval_seconds": 5,
     "live_order_product_type": "INTRADAY",
     "initial_capital": 10000
 }
@@ -172,6 +183,7 @@ def load_config():
     config["scalping_sl_pct"] = max(0.0, safe_float(config.get("scalping_sl_pct", 2), 2.0) or 2.0)
     config["scalping_tp_pct"] = max(0.0, safe_float(config.get("scalping_tp_pct", 7), 7.0) or 7.0)
     config["scalping_trailing_sl_pct"] = max(0.0, safe_float(config.get("scalping_trailing_sl_pct", 1), 1.0) or 1.0)
+    config["live_price_poll_interval_seconds"] = max(1, int(safe_float(config.get("live_price_poll_interval_seconds"), 5) or 5))
     if config.get("dhan_access_token") and last_dhan_token_renewal_at == 0.0:
         last_dhan_token_renewal_at = time.time()
     if config.get("dhan_access_token") and last_dhan_token_renewal_attempt_at == 0.0:
@@ -389,6 +401,15 @@ def restore_open_position_from_trades():
         "trailing_sl_pct": restored_risk["trailing_sl_pct"],
         "pnl_source": "Restored from trade log",
     }
+    # Compute numeric SL/TP values for UI display
+    try:
+        ep = float(bot_state["open_position"].get("entry_price", 0))
+        sp = float(bot_state["open_position"].get("sl_pct", 0))
+        tp = float(bot_state["open_position"].get("tp_pct", 0))
+        bot_state["open_position"]["sl_value"] = round(ep * (1 - sp / 100.0), 2)
+        bot_state["open_position"]["tp_value"] = round(ep * (1 + tp / 100.0), 2)
+    except Exception:
+        pass
     logger.info(
         "Restored open %s %s position from trade log entry id=%s.",
         bot_state["open_position"].get("option_type"),
@@ -561,6 +582,222 @@ def start_bot(mode="paper"):
     bot_state["status"] = "starting"
     thread = threading.Thread(target=bot_loop, daemon=True)
     thread.start()
+
+def build_live_market_snapshot_from_option_chain(response, expiry, timestamp=None, open_position=None):
+    if not isinstance(response, dict) or response.get("status") != "success":
+        raise RuntimeError(parse_dhan_error(response if isinstance(response, dict) else {}))
+    payload = response.get("data", {})
+    chain_data = payload.get("data", payload) if isinstance(payload, dict) else {}
+    option_chain = chain_data.get("oc", {}) if isinstance(chain_data, dict) else {}
+    nifty_price = safe_float(chain_data.get("last_price"))
+    if nifty_price is None:
+        raise RuntimeError("Could not read NIFTY last price from Dhan option chain.")
+
+    atm_strike = get_atm_strike(nifty_price)
+    contracts = {}
+
+    def find_strike_node(strike):
+        for raw_strike, node in option_chain.items():
+            chain_strike = safe_float(raw_strike)
+            if chain_strike is not None and int(round(chain_strike)) == int(round(strike)):
+                return node if isinstance(node, dict) else None
+        return None
+
+    def add_leg(label, strike, option_type):
+        node = find_strike_node(strike)
+        if not node:
+            logger.warning("Dhan option chain has no %s strike %s", label, strike)
+            return
+        leg = node.get(str(option_type).lower())
+        if not isinstance(leg, dict):
+            logger.warning("Dhan option chain has no %s leg for %s strike %s", option_type, label, strike)
+            return
+        sid = str(leg.get("security_id") or "").strip()
+        price = safe_float(leg.get("last_price"))
+        if not sid or sid == "0" or price is None:
+            logger.warning("Dhan option chain returned invalid %s %s leg: %s", option_type, strike, leg)
+            return
+        contracts[sid] = {
+            "label": label,
+            "prefix": f"{label.lower()}_{str(option_type).lower()}",
+            "symbol": f"NIFTY-{expiry.strftime('%b%Y')}-{int(round(strike))}-{option_type}",
+            "security_id": sid,
+            "strike": int(round(strike)),
+            "option_type": option_type,
+            "expiry": expiry.isoformat(),
+            "price": round(price, 2),
+        }
+
+    for option_type in ("CE", "PE"):
+        otm_direction = 1 if option_type == "CE" else -1
+        itm_direction = -otm_direction
+        add_leg("ATM", atm_strike, option_type)
+        add_leg("1_ITM", atm_strike + (itm_direction * 50), option_type)
+        add_leg("2_ITM", atm_strike + (itm_direction * 100), option_type)
+        add_leg("1_OTM", atm_strike + (otm_direction * 50), option_type)
+
+    open_position = open_position or {}
+    open_sid = str(open_position.get("security_id") or "").strip()
+    if open_sid and open_sid not in contracts:
+        for raw_strike, node in option_chain.items():
+            if not isinstance(node, dict):
+                continue
+            for leg_key, leg in node.items():
+                if not isinstance(leg, dict) or str(leg.get("security_id") or "").strip() != open_sid:
+                    continue
+                price = safe_float(leg.get("last_price"))
+                if price is None:
+                    continue
+                contracts[open_sid] = {
+                    "label": "OPEN_POSITION",
+                    "prefix": "open_position",
+                    "symbol": f"NIFTY-{expiry.strftime('%b%Y')}-{int(round(safe_float(raw_strike, open_position.get('strike')) or open_position.get('strike')))}-{str(leg_key).upper()}",
+                    "security_id": open_sid,
+                    "strike": int(round(safe_float(raw_strike, open_position.get("strike")) or open_position.get("strike"))),
+                    "option_type": str(leg_key).upper(),
+                    "expiry": expiry.isoformat(),
+                    "price": round(price, 2),
+                }
+                break
+            if open_sid in contracts:
+                break
+
+    ts = timestamp or datetime.datetime.now()
+    snapshot = {
+        "timestamp": ts.isoformat(timespec="seconds"),
+        "nifty_price": round(nifty_price, 2),
+        "atm_strike": atm_strike,
+        "legs": contracts,
+        "prices": {sid: info.get("price") for sid, info in contracts.items()},
+        "source": "dhan_option_chain",
+    }
+    return snapshot
+
+def extract_dhan_expiry_dates(response):
+    if not isinstance(response, dict) or response.get("status") != "success":
+        raise RuntimeError(parse_dhan_error(response if isinstance(response, dict) else {}))
+    payload = response.get("data", {})
+    values = payload.get("data", payload) if isinstance(payload, dict) else payload
+    expiries = []
+    for value in values if isinstance(values, list) else []:
+        dt = pd.to_datetime(value, errors="coerce")
+        if pd.notna(dt):
+            expiries.append(dt.date())
+    return sorted(set(expiries))
+
+def get_live_nifty_expiry(trade_date=None):
+    global latest_live_expiry
+    trade_date = trade_date or datetime.date.today()
+    try:
+        response = get_dhan().expiry_list(13, "IDX_I")
+        expiries = [expiry for expiry in extract_dhan_expiry_dates(response) if expiry >= trade_date]
+        if expiries:
+            latest_live_expiry = expiries[0]
+            return latest_live_expiry
+    except Exception as e:
+        logger.warning("Dhan expiry_list unavailable, falling back to security master expiry: %s", e)
+    expiry = get_nearest_nifty_expiry(trade_date)
+    latest_live_expiry = expiry
+    return expiry
+
+def get_contract_from_live_snapshot(strike, option_type, snapshot=None):
+    snapshot = snapshot or latest_live_market_snapshot
+    if not isinstance(snapshot, dict):
+        return None, None
+    wanted_strike = int(round(safe_float(strike, 0) or 0))
+    wanted_type = str(option_type or "").upper()
+    for info in (snapshot.get("legs") or {}).values():
+        if not isinstance(info, dict):
+            continue
+        leg_strike = int(round(safe_float(info.get("strike"), 0) or 0))
+        leg_type = str(info.get("option_type") or "").upper()
+        price = safe_float(info.get("price"))
+        if leg_strike == wanted_strike and leg_type == wanted_type and price is not None:
+            expiry = pd.to_datetime(info.get("expiry"), errors="coerce")
+            contract = {
+                "SEM_SMST_SECURITY_ID": str(info.get("security_id")),
+                "SEM_TRADING_SYMBOL": info.get("symbol"),
+                "SEM_STRIKE_PRICE": leg_strike,
+                "SEM_OPTION_TYPE": leg_type,
+                "SEM_EXPIRY_DATE": expiry if pd.notna(expiry) else pd.Timestamp(datetime.date.today()),
+            }
+            return contract, round(price, 2)
+    return None, None
+
+def option_chain_collector_loop(interval_seconds=5):
+    """Continuously fetch option chain for nearest NIFTY expiry and store JSON+CSV every `interval_seconds`."""
+    logger.info("Option-chain collector started with %s second interval", interval_seconds)
+    while True:
+        try:
+            dhan_client = get_dhan()
+            if not dhan_client:
+                logger.warning("Option-chain collector: Dhan client not configured")
+                time.sleep(interval_seconds)
+                continue
+
+            today = datetime.date.today()
+            expiry = get_live_nifty_expiry(today)
+            if expiry is None:
+                logger.warning("Option-chain collector: No nearest expiry found")
+                time.sleep(interval_seconds)
+                continue
+
+            expiry_str = expiry.isoformat()
+            # attempt fetch with small retry
+            try:
+                resp = dhan_client.option_chain(
+                    under_security_id=13,
+                    under_exchange_segment="IDX_I",
+                    expiry=expiry_str,
+                )
+            except Exception as e:
+                logger.exception("Option-chain fetch failed: %s", e)
+                time.sleep(interval_seconds)
+                continue
+
+            fetched_at = datetime.datetime.now()
+            try:
+                snapshot = build_live_market_snapshot_from_option_chain(resp, expiry, fetched_at, bot_state.get("open_position"))
+                global latest_live_market_snapshot, latest_live_market_snapshot_at
+                latest_live_market_snapshot = snapshot
+                latest_live_market_snapshot_at = snapshot["timestamp"]
+                bot_state["market_snapshot"] = snapshot
+                bot_state["market_snapshot_updated_at"] = snapshot["timestamp"]
+                bot_state["last_live_price_update"] = snapshot["timestamp"]
+                bot_state["nifty_price"] = snapshot["nifty_price"]
+                update_open_position_from_snapshot(snapshot, fetched_at)
+                persist_live_market_snapshot(snapshot)
+            except Exception as e:
+                logger.warning("Could not persist compact live option-chain snapshot: %s", e)
+
+            ts = fetched_at.strftime("%Y%m%d_%H%M%S")
+            outdir = os.path.join(DHAN_OPTIONS_DIR, "chains")
+            os.makedirs(outdir, exist_ok=True)
+            json_path = os.path.join(outdir, f"option_chain_{expiry_str}_{ts}.json")
+            try:
+                with open(json_path, "w", encoding="utf8") as fh:
+                    json.dump(resp, fh, ensure_ascii=False)
+                logger.info("Saved option chain JSON %s", json_path)
+            except Exception:
+                logger.exception("Failed saving option chain JSON")
+
+            # try to normalize to CSV if possible
+            try:
+                df = pd.json_normalize(resp)
+                csv_path = os.path.join(outdir, f"option_chain_{expiry_str}_{ts}.csv")
+                df.to_csv(csv_path, index=False)
+                logger.info("Saved option chain CSV %s rows=%d", csv_path, len(df))
+            except Exception:
+                logger.exception("Failed to convert option chain to CSV")
+
+        except Exception as e:
+            logger.exception("Option-chain collector loop error: %s", e)
+        time.sleep(interval_seconds)
+
+
+def start_option_chain_collector():
+    thread = threading.Thread(target=option_chain_collector_loop, daemon=True)
+    thread.start()
     logger.info("Bot started in %s mode", bot_state["mode"])
     return True
 
@@ -666,6 +903,92 @@ def save_trades():
         writer.writeheader()
         for row in rows[:500]:
             writer.writerow({key: _trade_cell_to_text(row.get(key)) for key in fieldnames})
+
+def append_csv_rows(path, rows, fieldnames):
+    if not rows:
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    file_exists = os.path.exists(path) and os.path.getsize(path) > 0
+    with open(path, "a", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        if not file_exists:
+            writer.writeheader()
+        for row in rows:
+            writer.writerow({key: _trade_cell_to_text(row.get(key)) for key in fieldnames})
+
+def floor_timestamp_to_interval(timestamp, interval_minutes):
+    ts = pd.to_datetime(timestamp, errors="coerce")
+    if pd.isna(ts):
+        ts = pd.Timestamp.now()
+    minute = (int(ts.minute) // interval_minutes) * interval_minutes
+    return ts.replace(minute=minute, second=0, microsecond=0)
+
+def update_live_option_candle_file(path, tick_rows, interval_minutes):
+    valid_ticks = [row for row in tick_rows if safe_float(row.get("current_price")) is not None]
+    if not valid_ticks:
+        return
+
+    new_rows = []
+    for row in valid_ticks:
+        candle_ts = floor_timestamp_to_interval(row.get("timestamp"), interval_minutes)
+        new_rows.append({
+            "timestamp": candle_ts.strftime("%Y-%m-%d %H:%M:%S"),
+            "date": candle_ts.date().isoformat(),
+            "time": candle_ts.strftime("%H:%M:%S"),
+            "interval_minutes": interval_minutes,
+            "label": row.get("label"),
+            "option_type": row.get("option_type"),
+            "strike": row.get("strike"),
+            "security_id": row.get("security_id"),
+            "trading_symbol": row.get("trading_symbol"),
+            "expiry": row.get("expiry"),
+            "open": safe_float(row.get("current_price")),
+            "high": safe_float(row.get("current_price")),
+            "low": safe_float(row.get("current_price")),
+            "close": safe_float(row.get("current_price")),
+            "ticks": 1,
+            "nifty_price": row.get("nifty_price"),
+            "atm_strike": row.get("atm_strike"),
+        })
+
+    with live_data_lock:
+        if os.path.exists(path) and os.path.getsize(path) > 0:
+            frame = pd.read_csv(path)
+        else:
+            frame = pd.DataFrame()
+        combined = pd.concat([frame, pd.DataFrame(new_rows)], ignore_index=True)
+        if combined.empty:
+            return
+        combined["current_sort"] = pd.to_datetime(combined["timestamp"], errors="coerce")
+        combined["open"] = pd.to_numeric(combined["open"], errors="coerce")
+        combined["high"] = pd.to_numeric(combined["high"], errors="coerce")
+        combined["low"] = pd.to_numeric(combined["low"], errors="coerce")
+        combined["close"] = pd.to_numeric(combined["close"], errors="coerce")
+        combined["ticks"] = pd.to_numeric(combined["ticks"], errors="coerce").fillna(1).astype(int)
+        grouped = (
+            combined
+            .sort_values("current_sort")
+            .groupby(["timestamp", "label", "option_type", "strike", "security_id"], as_index=False)
+            .agg({
+                "date": "last",
+                "time": "last",
+                "interval_minutes": "last",
+                "trading_symbol": "last",
+                "expiry": "last",
+                "open": "first",
+                "high": "max",
+                "low": "min",
+                "close": "last",
+                "ticks": "sum",
+                "nifty_price": "last",
+                "atm_strike": "last",
+                "current_sort": "last",
+            })
+            .sort_values(["current_sort", "label", "option_type"])
+        )
+        grouped = grouped.drop(columns=["current_sort"])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        grouped.to_csv(path, index=False)
 
 def parse_iso_date(value, fallback=None):
     if isinstance(value, datetime.datetime):
@@ -1030,15 +1353,19 @@ def fetch_dhan_intraday_df(security_id, exchange_segment, instrument_type, from_
     dhan_client = get_dhan()
     if not dhan_client:
         raise RuntimeError("Dhan credentials are not configured.")
-    response = dhan_client.intraday_minute_data(
-        str(security_id),
-        exchange_segment,
-        instrument_type,
-        from_date.isoformat(),
-        to_date.isoformat(),
-        interval=interval,
-    )
-    return normalize_dhan_candles(response)
+    try:
+        response = dhan_client.intraday_minute_data(
+            str(security_id),
+            exchange_segment,
+            instrument_type,
+            from_date.isoformat(),
+            to_date.isoformat(),
+            interval=interval,
+        )
+        return normalize_dhan_candles(response)
+    except Exception as e:
+        logger.exception("Dhan intraday request failed for security %s interval %s: %s", security_id, interval, e)
+        raise
 
 def contract_archive_path(contract):
     expiry = pd.to_datetime(contract["SEM_EXPIRY_DATE"]).strftime("%Y%m%d")
@@ -1046,17 +1373,31 @@ def contract_archive_path(contract):
     return os.path.join(DHAN_OPTIONS_DIR, f"{contract['SEM_SMST_SECURITY_ID']}_{symbol}_{expiry}_5m.csv")
 
 def fetch_and_store_contract_history(contract, from_date, to_date):
-    frame = fetch_dhan_intraday_df(
-        contract["SEM_SMST_SECURITY_ID"],
-        "NSE_FNO",
-        "OPTIDX",
-        from_date,
-        to_date,
-        interval=5,
-    )
-    path = contract_archive_path(contract)
-    save_market_data_csv(path, frame)
-    return path, frame
+    max_retries = 3
+    delay = 1.0
+    last_exc = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            frame = fetch_dhan_intraday_df(
+                contract["SEM_SMST_SECURITY_ID"],
+                "NSE_FNO",
+                "OPTIDX",
+                from_date,
+                to_date,
+                interval=5,
+            )
+            path = contract_archive_path(contract)
+            save_market_data_csv(path, frame)
+            logger.info("Fetched contract %s (%s) rows=%d saved=%s attempt=%d",
+                        contract.get("SEM_SMST_SECURITY_ID"), contract.get("SEM_TRADING_SYMBOL"), len(frame), path, attempt)
+            return path, frame
+        except Exception as e:
+            last_exc = e
+            logger.warning("Attempt %d/%d failed fetching contract %s (%s): %s", attempt, max_retries, contract.get("SEM_SMST_SECURITY_ID"), contract.get("SEM_TRADING_SYMBOL"), repr(e))
+            time.sleep(delay)
+            delay = min(delay * 2, 10)
+    logger.error("All %d attempts failed for contract %s (%s): %s", max_retries, contract.get("SEM_SMST_SECURITY_ID"), contract.get("SEM_TRADING_SYMBOL"), repr(last_exc))
+    raise last_exc
 
 def update_dhan_option_data():
     today = datetime.date.today()
@@ -1162,6 +1503,27 @@ def start_dhan_data_collector():
     thread = threading.Thread(target=dhan_data_collector_loop, daemon=True)
     thread.start()
 
+def live_price_collector_loop():
+    logger.info("Live Dhan option price collector started with %s second interval", get_live_price_poll_interval_seconds())
+    while True:
+        interval = get_live_price_poll_interval_seconds()
+        try:
+            snapshot = get_live_market_snapshot(force=True)
+            if snapshot:
+                bot_state["market_snapshot"] = snapshot
+                bot_state["market_snapshot_updated_at"] = snapshot.get("timestamp")
+                live_nifty = safe_float(snapshot.get("nifty_price"))
+                if live_nifty is not None:
+                    bot_state["nifty_price"] = live_nifty
+                refresh_live_open_position_prices(force=False)
+        except Exception as e:
+            logger.warning("Live Dhan option price collector skipped: %s", e)
+        time.sleep(interval)
+
+def start_live_price_collector():
+    thread = threading.Thread(target=live_price_collector_loop, daemon=True)
+    thread.start()
+
 # ─────────────────────────────────────────
 # Market rules
 # ─────────────────────────────────────────
@@ -1220,7 +1582,10 @@ def get_blocked_reason():
 # Indicator simulation (replace with real Dhan data)
 # ─────────────────────────────────────────
 price_history = [24150.0]
-LIVE_PRICE_REFRESH_SECONDS = 10
+LIVE_PRICE_REFRESH_SECONDS = 5
+
+def get_live_price_poll_interval_seconds():
+    return max(1, int(safe_float(config.get("live_price_poll_interval_seconds"), LIVE_PRICE_REFRESH_SECONDS) or LIVE_PRICE_REFRESH_SECONDS))
 
 def simulate_price_tick():
     last = price_history[-1]
@@ -1485,6 +1850,52 @@ def get_live_dhan_ltp(exchange_segment, security_id):
     ltp_rate_limit_until.pop(cache_key, None)
     return extract_dhan_ltp(response, exchange_segment, security_id)
 
+def get_live_dhan_ltp_batch(exchange_segment, security_ids):
+    global ltp_rate_limit_until
+    dhan_client = get_dhan()
+    if not dhan_client:
+        raise RuntimeError("Dhan credentials are not configured.")
+
+    wanted_ids = []
+    seen = set()
+    for security_id in security_ids or []:
+        sid = str(security_id).strip()
+        if not sid or sid in seen:
+            continue
+        seen.add(sid)
+        wanted_ids.append(int(sid))
+
+    if not wanted_ids:
+        return {}
+
+    cooldown_keys = [f"{exchange_segment}:{sid}" for sid in wanted_ids]
+    for cache_key in cooldown_keys:
+        cooldown_until = ltp_rate_limit_until.get(cache_key)
+        if cooldown_until and time.time() < cooldown_until:
+            raise RuntimeError(f"805 | Rate limit cooldown active for {cache_key}")
+
+    response = dhan_client.ticker_data({exchange_segment: wanted_ids})
+    if response.get("status") != "success":
+        err = parse_dhan_error(response)
+        if "805" in err or "Too many requests" in err:
+            cooldown_until = time.time() + 30
+            for cache_key in cooldown_keys:
+                ltp_rate_limit_until[cache_key] = cooldown_until
+        raise RuntimeError(err)
+
+    for cache_key in cooldown_keys:
+        ltp_rate_limit_until.pop(cache_key, None)
+
+    prices = {}
+    for sid in wanted_ids:
+        try:
+            prices[str(sid)] = round(extract_dhan_ltp(response, exchange_segment, sid), 2)
+        except Exception:
+            continue
+    if not prices:
+        raise RuntimeError(f"Could not read any LTPs for {exchange_segment}.")
+    return prices
+
 def get_dhan_position_rows():
     dhan_client = get_dhan()
     if not dhan_client:
@@ -1559,11 +1970,212 @@ def get_live_nifty_price():
         raise RuntimeError("Could not read live NIFTY price from Dhan.")
     return round(price, 2)
 
+def build_live_option_contracts(atm_strike, trade_date, open_position=None):
+    contracts = {}
+
+    def add_contract(label, strike, option_type):
+        contract = lookup_nifty_option_contract(trade_date, strike, option_type)
+        if contract is None:
+            logger.warning("Could not map live %s %s contract for %s", label, option_type, strike)
+            return
+        sid = str(contract["SEM_SMST_SECURITY_ID"])
+        contracts[sid] = {
+            "label": label,
+            "prefix": f"{label.lower()}_{option_type.lower()}",
+            "symbol": contract.get("SEM_TRADING_SYMBOL"),
+            "security_id": sid,
+            "strike": int(round(safe_float(contract.get("SEM_STRIKE_PRICE"), strike) or strike)),
+            "option_type": option_type,
+            "expiry": pd.to_datetime(contract["SEM_EXPIRY_DATE"]).date().isoformat(),
+        }
+
+    for option_type in ("CE", "PE"):
+        otm_direction = 1 if option_type == "CE" else -1
+        itm_direction = -otm_direction
+        add_contract("ATM", atm_strike, option_type)
+        add_contract("1_ATM", atm_strike + (itm_direction * 50), option_type)
+        add_contract("2_ATM", atm_strike + (itm_direction * 100), option_type)
+        add_contract("1_OTM", atm_strike + (otm_direction * 50), option_type)
+
+    open_position = open_position or {}
+    open_sid = str(open_position.get("security_id") or "").strip()
+    if open_sid and open_sid not in contracts:
+        contracts[open_sid] = {
+            "label": "OPEN_POSITION",
+            "prefix": "open_position",
+            "symbol": open_position.get("option_type"),
+            "security_id": open_sid,
+            "strike": int(round(safe_float(open_position.get("strike"), atm_strike) or atm_strike)),
+            "option_type": str(open_position.get("option_type") or "").upper(),
+            "expiry": open_position.get("expiry"),
+        }
+    return contracts
+
+def build_live_option_tick_rows(snapshot):
+    if not isinstance(snapshot, dict):
+        return []
+    timestamp = pd.to_datetime(snapshot.get("timestamp"), errors="coerce")
+    if pd.isna(timestamp):
+        timestamp = pd.Timestamp.now()
+    rows = []
+    for sid, info in (snapshot.get("legs") or {}).items():
+        price = safe_float(info.get("price"))
+        rows.append({
+            "timestamp": timestamp.isoformat(),
+            "date": timestamp.date().isoformat(),
+            "time": timestamp.strftime("%H:%M:%S"),
+            "label": info.get("label") or info.get("prefix"),
+            "option_type": info.get("option_type"),
+            "strike": info.get("strike"),
+            "security_id": str(sid),
+            "trading_symbol": info.get("symbol"),
+            "expiry": info.get("expiry"),
+            "current_price": price,
+            "nifty_price": snapshot.get("nifty_price"),
+            "atm_strike": snapshot.get("atm_strike"),
+        })
+    return rows
+
+def build_open_position_pnl_row(snapshot, refreshed_at):
+    pos = bot_state.get("open_position")
+    if not pos:
+        return None
+    security_id = str(pos.get("security_id") or "").strip()
+    current_price = safe_float(pos.get("current_price"))
+    if snapshot and security_id:
+        current_price = safe_float((snapshot.get("prices") or {}).get(security_id), current_price)
+    if current_price is None:
+        current_price = safe_float(pos.get("entry_price"))
+    entry_price = safe_float(pos.get("entry_price"))
+    qty = int(safe_float(pos.get("qty"), 0) or 0)
+    if entry_price is None or current_price is None or qty <= 0:
+        logger.warning("Skipping live P&L storage because open position data is incomplete: %s", pos)
+        return None
+    pnl = round((current_price - entry_price) * qty, 2)
+    return {
+        "timestamp": refreshed_at.isoformat(),
+        "date": refreshed_at.date().isoformat(),
+        "time": refreshed_at.strftime("%H:%M:%S"),
+        "mode": bot_state.get("mode"),
+        "option_type": pos.get("option_type"),
+        "strike": pos.get("strike"),
+        "security_id": security_id,
+        "expiry": pos.get("expiry"),
+        "entry_price": entry_price,
+        "current_price": round(current_price, 2),
+        "qty": qty,
+        "pnl": pnl,
+        "pnl_source": pos.get("pnl_source"),
+        "entry_time": pos.get("entry_time"),
+        "nifty_price": snapshot.get("nifty_price") if isinstance(snapshot, dict) else bot_state.get("nifty_price"),
+    }
+
+def persist_live_market_snapshot(snapshot):
+    tick_rows = build_live_option_tick_rows(snapshot)
+    if tick_rows:
+        tick_fields = [
+            "timestamp", "date", "time", "label", "option_type", "strike", "security_id",
+            "trading_symbol", "expiry", "current_price", "nifty_price", "atm_strike",
+        ]
+        with live_data_lock:
+            append_csv_rows(LIVE_OPTION_TICKS_FILE, tick_rows, tick_fields)
+        update_live_option_candle_file(LIVE_OPTION_CANDLES_3M_FILE, tick_rows, 3)
+        update_live_option_candle_file(LIVE_OPTION_CANDLES_5M_FILE, tick_rows, 5)
+
+    refreshed_at = pd.to_datetime(snapshot.get("timestamp"), errors="coerce") if isinstance(snapshot, dict) else pd.Timestamp.now()
+    if pd.isna(refreshed_at):
+        refreshed_at = pd.Timestamp.now()
+    pnl_row = build_open_position_pnl_row(snapshot, refreshed_at.to_pydatetime())
+    if pnl_row:
+        pnl_fields = [
+            "timestamp", "date", "time", "mode", "option_type", "strike", "security_id",
+            "expiry", "entry_price", "current_price", "qty", "pnl", "pnl_source",
+            "entry_time", "nifty_price",
+        ]
+        with live_data_lock:
+            append_csv_rows(LIVE_PNL_TICKS_FILE, [pnl_row], pnl_fields)
+
+def update_open_position_from_snapshot(snapshot, refreshed_at=None):
+    pos = bot_state.get("open_position")
+    if not pos or not isinstance(snapshot, dict):
+        return False
+    wanted_security_id = str(pos.get("security_id") or "").strip()
+    if not wanted_security_id:
+        return False
+    current_price = safe_float((snapshot.get("prices") or {}).get(wanted_security_id))
+    if current_price is None or current_price <= 0:
+        return False
+    current_price = round(current_price, 2)
+    pos["current_price"] = current_price
+    pos["unrealized"] = round((current_price - pos["entry_price"]) * pos["qty"], 2)
+    pos["pnl_source"] = "Dhan option chain"
+    pos["broker_position_updated_at"] = (refreshed_at or datetime.datetime.now()).isoformat(timespec="seconds")
+    bot_state["last_update"] = pos["broker_position_updated_at"]
+    return True
+
+def get_live_market_snapshot(force=False):
+    global latest_live_market_snapshot, latest_live_market_snapshot_at
+    now = datetime.datetime.now()
+    if not force and latest_live_market_snapshot_at and latest_live_market_snapshot:
+        try:
+            elapsed = (now - datetime.datetime.fromisoformat(latest_live_market_snapshot_at)).total_seconds()
+            if elapsed < get_live_price_poll_interval_seconds():
+                return latest_live_market_snapshot
+        except Exception:
+            pass
+
+    try:
+        today = now.date()
+        expiry = get_live_nifty_expiry(today)
+        if expiry is None:
+            raise RuntimeError("No nearest NIFTY expiry found for Dhan option chain.")
+        response = get_dhan().option_chain(
+            under_security_id=13,
+            under_exchange_segment="IDX_I",
+            expiry=expiry.isoformat(),
+        )
+        snapshot = build_live_market_snapshot_from_option_chain(
+            response,
+            expiry,
+            now,
+            bot_state.get("open_position"),
+        )
+        latest_live_market_snapshot = snapshot
+        latest_live_market_snapshot_at = snapshot["timestamp"]
+        bot_state["market_snapshot"] = snapshot
+        bot_state["market_snapshot_updated_at"] = snapshot["timestamp"]
+        bot_state["nifty_price"] = snapshot["nifty_price"]
+        update_open_position_from_snapshot(snapshot, now)
+        persist_live_market_snapshot(snapshot)
+        return snapshot
+    except Exception as e:
+        logger.warning("Live market snapshot unavailable, reusing latest snapshot if present: %s", e)
+        if latest_live_market_snapshot:
+            return latest_live_market_snapshot
+        raise
+
 def get_live_option_contract_and_price(trade_date, strike, option_type):
+    try:
+        snapshot = get_live_market_snapshot(force=False)
+        contract, premium = get_contract_from_live_snapshot(strike, option_type, snapshot)
+        if contract is not None and premium is not None:
+            return contract, premium
+    except Exception as e:
+        logger.warning("Live option-chain contract lookup failed for %s %s: %s", strike, option_type, e)
+
     contract = lookup_nifty_option_contract(trade_date, strike, option_type)
     if contract is None:
         raise RuntimeError(f"Could not map live {option_type} contract for strike {strike}.")
     security_id = str(contract["SEM_SMST_SECURITY_ID"])
+
+    try:
+        snapshot = get_live_market_snapshot(force=False)
+        live_price = safe_float((snapshot.get("prices") or {}).get(security_id)) if isinstance(snapshot, dict) else None
+        if live_price is not None and live_price > 0:
+            return contract, round(live_price, 2)
+    except Exception as e:
+        logger.warning("Live option-chain price failed for %s %s %s: %s", strike, option_type, security_id, e)
+
     try:
         premium = round(get_live_dhan_ltp("NSE_FNO", security_id), 2)
     except Exception as e:
@@ -1606,13 +2218,52 @@ def get_paper_option_contract_and_price(trade_date, strike, option_type, as_of_t
     premium = round(float(opt_row["close"]), 2)
     return contract, premium
 
-def get_position_market_price(position, mode="paper", valuation_timestamp=None):
+def get_fast_position_snapshot_price(position):
+    """Return the same latest option price shown by the ATM/ITM dashboard tiles."""
+    frame = get_stored_spot_history()
+    if frame is None or frame.empty:
+        return None, None, None
+
+    latest_rows = build_enriched_atm_rows(frame.tail(1).copy())
+    if not latest_rows:
+        return None, None, None
+
+    latest = latest_rows[-1]
+    option_type = str(position.get("option_type") or "").upper()
+    wanted_security_id = str(position.get("security_id") or "").strip()
+    wanted_strike = safe_float(position.get("strike"))
+    if option_type not in ("CE", "PE"):
+        return None, latest, None
+
+    prefixes = ("ce", "itm_ce", "otm_ce") if option_type == "CE" else ("pe", "itm_pe", "otm_pe")
+    for prefix in prefixes:
+        price = safe_float(latest.get(f"{prefix}_close"))
+        if price is None or price <= 0:
+            continue
+
+        snapshot_security_id = str(latest.get(f"{prefix}_security_id") or "").strip()
+        snapshot_strike = safe_float(latest.get(f"{prefix}_strike"))
+        security_matches = wanted_security_id and snapshot_security_id == wanted_security_id
+        strike_matches = wanted_strike is not None and snapshot_strike is not None and int(round(wanted_strike)) == int(round(snapshot_strike))
+        if security_matches or strike_matches:
+            return round(price, 2), latest, prefix
+
+    return None, latest, None
+
+def get_position_market_price(position, mode="paper", valuation_timestamp=None, live_snapshot=None):
     candle_ts = pd.to_datetime(valuation_timestamp, errors="coerce")
     trade_date = candle_ts.date() if pd.notna(candle_ts) else datetime.date.today()
     strike = position["strike"]
     option_type = position["option_type"]
 
     contract = None
+    if live_snapshot:
+        wanted_security_id = str(position.get("security_id") or "").strip()
+        live_prices = live_snapshot.get("prices", {}) if isinstance(live_snapshot, dict) else {}
+        live_price = safe_float(live_prices.get(wanted_security_id))
+        if live_price is not None and live_price > 0:
+            return contract, round(live_price, 2)
+
     should_try_live = bool(position.get("security_id")) and (
         mode == "live" or trade_date == datetime.date.today()
     )
@@ -1622,6 +2273,11 @@ def get_position_market_price(position, mode="paper", valuation_timestamp=None):
             return contract, premium
         except Exception as e:
             logger.warning("Live Dhan LTP failed for open %s %s %s: %s", strike, option_type, position.get("security_id"), e)
+
+    fast_price, _, prefix = get_fast_position_snapshot_price(position)
+    if fast_price is not None:
+        logger.info("Using fast %s option snapshot for open %s %s: %.2f", prefix, strike, option_type, fast_price)
+        return contract, fast_price
 
     contract = lookup_nifty_option_contract(trade_date, strike, option_type)
     if contract is None:
@@ -1872,6 +2528,8 @@ def reset_bot_state(clear_trades=False):
         "portfolio": config.get("initial_capital", 10000),
         "last_update": None,
         "last_live_price_update": None,
+        "market_snapshot": None,
+        "market_snapshot_updated_at": None,
         "last_daily_reset_date": None,
     })
     if clear_trades:
@@ -1879,54 +2537,71 @@ def reset_bot_state(clear_trades=False):
         save_trades()
 
 def refresh_live_open_position_prices(force=False):
-    if not bot_state.get("running"):
-        return
-    pos = bot_state.get("open_position") or {}
-    can_refresh_live = (
-        bot_state.get("mode") == "live" or
-        bool(pos.get("security_id"))
-    )
-    if not can_refresh_live:
-        return
-
     now = datetime.datetime.now()
     last_refresh = bot_state.get("last_live_price_update")
     if not force and last_refresh:
         try:
             elapsed = (now - datetime.datetime.fromisoformat(last_refresh)).total_seconds()
-            if elapsed < LIVE_PRICE_REFRESH_SECONDS:
+            if elapsed < get_live_price_poll_interval_seconds():
                 return
         except Exception:
             pass
 
     changed = False
+    snapshot = None
     try:
-        live_nifty = get_live_nifty_price()
-        if safe_float(bot_state.get("nifty_price")) != live_nifty:
-            bot_state["nifty_price"] = live_nifty
-            changed = True
+        snapshot = get_live_market_snapshot(force=force)
+        if snapshot:
+            bot_state["market_snapshot"] = snapshot
+            bot_state["market_snapshot_updated_at"] = snapshot.get("timestamp")
+            live_nifty = safe_float(snapshot.get("nifty_price"))
+            if live_nifty is not None and safe_float(bot_state.get("nifty_price")) != live_nifty:
+                bot_state["nifty_price"] = live_nifty
+                changed = True
     except Exception as e:
-        logger.warning("Live 10-second NIFTY refresh unavailable: %s", e)
+        logger.warning("Live 5-second market snapshot unavailable: %s", e)
+
+    if not bot_state.get("running") and not bot_state.get("open_position"):
+        bot_state["last_live_price_update"] = now.isoformat()
+        if changed:
+            bot_state["last_update"] = now.isoformat()
+        return
 
     pos = bot_state.get("open_position")
     if pos:
         try:
-            broker_position = find_dhan_position_for_open_position(pos)
-            if broker_position:
-                apply_broker_position_snapshot(pos, broker_position, now)
-            else:
-                contract, curr_premium = get_position_market_price(pos, mode=bot_state.get("mode", "paper"))
-                if contract is not None:
-                    pos["security_id"] = str(contract["SEM_SMST_SECURITY_ID"])
-                    pos["expiry"] = pd.to_datetime(contract["SEM_EXPIRY_DATE"]).date().isoformat()
-                unrealized = round((curr_premium - pos["entry_price"]) * pos["qty"], 2)
+            snapshot_price = None
+            wanted_security_id = str(pos.get("security_id") or "").strip()
+            if snapshot and wanted_security_id:
+                snapshot_price = safe_float((snapshot.get("prices") or {}).get(wanted_security_id))
+
+            if snapshot_price is not None and snapshot_price > 0:
+                curr_premium = round(snapshot_price, 2)
                 pos["current_price"] = curr_premium
-                pos["unrealized"] = unrealized
-                pos["pnl_source"] = "Live LTP"
+                pos["unrealized"] = round((curr_premium - pos["entry_price"]) * pos["qty"], 2)
+                pos["pnl_source"] = "Live market snapshot"
                 pos["broker_position_updated_at"] = now.isoformat()
+            else:
+                broker_position = find_dhan_position_for_open_position(pos)
+                if broker_position:
+                    apply_broker_position_snapshot(pos, broker_position, now)
+                else:
+                    contract, curr_premium = get_position_market_price(
+                        pos,
+                        mode=bot_state.get("mode", "paper"),
+                        live_snapshot=snapshot,
+                    )
+                    pos["pnl_source"] = "Live market snapshot" if snapshot else "Live LTP"
+                    if contract is not None:
+                        pos["security_id"] = str(contract["SEM_SMST_SECURITY_ID"])
+                        pos["expiry"] = pd.to_datetime(contract["SEM_EXPIRY_DATE"]).date().isoformat()
+                    unrealized = round((curr_premium - pos["entry_price"]) * pos["qty"], 2)
+                    pos["current_price"] = curr_premium
+                    pos["unrealized"] = unrealized
+                    pos["broker_position_updated_at"] = now.isoformat()
             changed = True
         except Exception as e:
-            logger.warning("Live 10-second option refresh unavailable, keeping latest paper price: %s", e)
+            logger.warning("Live 5-second option refresh unavailable, keeping latest price: %s", e)
 
     bot_state["last_live_price_update"] = now.isoformat()
     if changed:
@@ -1991,15 +2666,28 @@ def bot_tick():
                 apply_broker_position_snapshot(pos, broker_position, datetime.datetime.now())
                 curr_premium = round(safe_float(pos.get("current_price"), pos["entry_price"]) or pos["entry_price"], 2)
             else:
-                contract, curr_premium = get_position_market_price(
-                    pos,
-                    mode=mode,
-                    valuation_timestamp=market_timestamp,
-                )
+                snapshot = bot_state.get("market_snapshot")
+                fast_price, latest_snapshot, snapshot_prefix = get_fast_position_snapshot_price(pos)
+                contract = None
+                if snapshot and safe_float(snapshot.get("prices", {}).get(str(pos.get("security_id") or "").strip())) is not None:
+                    curr_premium = round(safe_float(snapshot.get("prices", {}).get(str(pos.get("security_id") or "").strip())) or pos["entry_price"], 2)
+                    pos["pnl_source"] = "Live market snapshot"
+                elif fast_price is not None:
+                    curr_premium = fast_price
+                    pos["pnl_source"] = "Fast option snapshot"
+                    if latest_snapshot:
+                        pos["option_snapshot_timestamp"] = latest_snapshot.get("timestamp")
+                        pos["option_snapshot_prefix"] = snapshot_prefix
+                else:
+                    contract, curr_premium = get_position_market_price(
+                        pos,
+                        mode=mode,
+                        valuation_timestamp=market_timestamp,
+                    )
+                    pos["pnl_source"] = "Live LTP" if pos.get("security_id") else "Stored option candle"
                 if contract is not None:
                     pos["security_id"] = str(contract["SEM_SMST_SECURITY_ID"])
                     pos["expiry"] = pd.to_datetime(contract["SEM_EXPIRY_DATE"]).date().isoformat()
-                pos["pnl_source"] = "Live LTP" if pos.get("security_id") else "Stored option candle"
         except Exception as e:
             logger.warning("%s option premium unavailable, keeping previous price: %s", mode.capitalize(), e)
             curr_premium = round(pos.get("current_price", pos["entry_price"]), 2)
@@ -2032,6 +2720,14 @@ def bot_tick():
             curr_premium,
         )
         bot_state["open_position"]["peak_price"] = round(peak_price, 2)
+
+        # Update numeric SL/TP values (reflecting any adjusted risk_profile)
+        try:
+            ep = float(bot_state["open_position"].get("entry_price", 0))
+            bot_state["open_position"]["sl_value"] = round(ep * (1 - sl_pct / 100.0), 2)
+            bot_state["open_position"]["tp_value"] = round(ep * (1 + tp_pct / 100.0), 2)
+        except Exception:
+            pass
 
         exit_reason = None
         super_order_snapshot = {}
@@ -2103,19 +2799,19 @@ def bot_tick():
             bot_state["trades_today"] += 1
             if pnl > 0:
                 bot_state["wins"] += 1
-                add_trade("EXIT", pos["option_type"], pos["strike"],
-                          pos["entry_price"], curr_premium, pos["qty"], pnl, exit_reason, {
-                          "security_id": pos.get("security_id"),
-                          "entry_order_id": pos.get("entry_order_id"),
-                          "super_order_id": pos.get("super_order_id"),
-                          "super_order_snapshot": super_order_snapshot,
-                          "exit_order_id": exit_order_id,
-                          "exit_order_response": exit_order_response,
-                          "strategy_mode": risk_profile["strategy_mode"],
-                          "sl_pct": risk_profile["sl_pct"],
-                          "tp_pct": risk_profile["tp_pct"],
-                          "trailing_sl_pct": risk_profile["trailing_sl_pct"],
-                      })
+            add_trade("EXIT", pos["option_type"], pos["strike"],
+                      pos["entry_price"], curr_premium, pos["qty"], pnl, exit_reason, {
+                      "security_id": pos.get("security_id"),
+                      "entry_order_id": pos.get("entry_order_id"),
+                      "super_order_id": pos.get("super_order_id"),
+                      "super_order_snapshot": super_order_snapshot,
+                      "exit_order_id": exit_order_id,
+                      "exit_order_response": exit_order_response,
+                      "strategy_mode": risk_profile["strategy_mode"],
+                      "sl_pct": risk_profile["sl_pct"],
+                      "tp_pct": risk_profile["tp_pct"],
+                      "trailing_sl_pct": risk_profile["trailing_sl_pct"],
+                  })
             bot_state["open_position"] = None
             logger.info(f"[BOT] EXIT {pos['option_type']} {pos['strike']} pnl=₹{pnl} reason={exit_reason}")
         else:
@@ -2253,6 +2949,15 @@ def bot_tick():
             "tp_pct": entry_risk_profile["tp_pct"],
             "trailing_sl_pct": entry_risk_profile["trailing_sl_pct"],
         }
+        # Compute numeric SL/TP values for UI
+        try:
+            ep = float(bot_state["open_position"].get("entry_price", 0))
+            sp = float(bot_state["open_position"].get("sl_pct", 0))
+            tp = float(bot_state["open_position"].get("tp_pct", 0))
+            bot_state["open_position"]["sl_value"] = round(ep * (1 - sp / 100.0), 2)
+            bot_state["open_position"]["tp_value"] = round(ep * (1 + tp / 100.0), 2)
+        except Exception:
+            pass
         add_trade("ENTRY", option_type, strike, premium, None, qty, 0,
                   f"Signal: {signals['selected']} ({signals.get('selected_source', 'classic')})", {
                       "security_id": security_id,
@@ -2277,7 +2982,7 @@ def bot_loop():
         except Exception as e:
             logger.error(f"Bot tick error: {e}")
         if bot_state.get("mode") == "live":
-            time.sleep(LIVE_PRICE_REFRESH_SECONDS)
+            time.sleep(get_live_price_poll_interval_seconds())
         else:
             time.sleep(seconds_until_next_interval_bar(interval))
 
@@ -2323,7 +3028,7 @@ def get_option_row(option_cache, contract, timestamp):
         row = frame.loc[timestamp]
     else:
         try:
-            idx = frame.index.get_indexer([timestamp], method="nearest", tolerance=pd.Timedelta(minutes=5))[0]
+            idx = frame.index.get_indexer([timestamp], method="nearest", tolerance=pd.Timedelta(minutes=1))[0]
         except Exception:
             idx = -1
         if idx < 0:
@@ -2672,7 +3377,7 @@ def api_state():
     load_trades()
     restore_bot_metrics_from_trades()
     reset_daily_metrics_if_due()
-    refresh_live_open_position_prices()
+    refresh_live_open_position_prices(force=False)
     return jsonify(bot_state)
 
 @app.route("/api/dhan/status")
@@ -2759,6 +3464,8 @@ def api_config_post():
         data["scalping_tp_pct"] = normalize_percent_setting(data.get("scalping_tp_pct"), config.get("scalping_tp_pct", 7), 0.0, 500.0)
     if "scalping_trailing_sl_pct" in data:
         data["scalping_trailing_sl_pct"] = normalize_percent_setting(data.get("scalping_trailing_sl_pct"), config.get("scalping_trailing_sl_pct", 1), 0.0, 100.0)
+    if "live_price_poll_interval_seconds" in data:
+        data["live_price_poll_interval_seconds"] = max(1, int(safe_float(data.get("live_price_poll_interval_seconds"), 5) or 5))
     credentials_changed = any(k in data for k in ("dhan_client_id", "dhan_access_token"))
     config.update(data)
     save_config()
@@ -2905,6 +3612,7 @@ if __name__ == "__main__":
     start_dhan_token_renewer()
     start_daily_reset_scheduler()
     start_dhan_data_collector()
+    start_option_chain_collector()
     auto_start_bot_at_configured_time()
     print("\n" + "="*55)
     print("  Nifty Options Algo Bot — Server starting")
