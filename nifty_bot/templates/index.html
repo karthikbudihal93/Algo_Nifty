@@ -220,6 +220,515 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
 ::-webkit-scrollbar { width: 5px; height: 5px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--bg3); border-radius: 10px; }
+
+/* ── Futuristic NIFTY cockpit skin ── */
+:root {
+  --bg: #050914;
+  --bg2: rgba(8, 18, 32, 0.88);
+  --bg3: rgba(12, 28, 48, 0.84);
+  --border: rgba(106, 240, 255, 0.16);
+  --text: #edfaff;
+  --text2: #93adc3;
+  --text3: #516a80;
+  --green: #20f7a2;
+  --green-bg: rgba(32, 247, 162, 0.12);
+  --red: #ff4d6d;
+  --red-bg: rgba(255, 77, 109, 0.12);
+  --blue: #35d5ff;
+  --blue-bg: rgba(53, 213, 255, 0.13);
+  --amber: #ffd166;
+  --amber-bg: rgba(255, 209, 102, 0.13);
+  --purple: #b996ff;
+  --ink-glow: 0 0 28px rgba(53, 213, 255, 0.2);
+}
+body {
+  background:
+    radial-gradient(circle at 10% 0%, rgba(32, 247, 162, 0.11), transparent 28%),
+    radial-gradient(circle at 92% 8%, rgba(53, 213, 255, 0.14), transparent 30%),
+    linear-gradient(135deg, #030712 0%, #07111f 44%, #03120f 100%);
+  overflow: hidden;
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(53, 213, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(53, 213, 255, 0.045) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: linear-gradient(to bottom, rgba(0,0,0,.72), rgba(0,0,0,.12));
+}
+.app { position: relative; }
+.topbar {
+  min-height: 82px;
+  background: linear-gradient(90deg, rgba(5, 13, 26, 0.96), rgba(6, 28, 34, 0.9));
+  border-bottom-color: rgba(53, 213, 255, 0.24);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.28), inset 0 -1px 0 rgba(32, 247, 162, 0.14);
+  backdrop-filter: blur(18px);
+}
+.topbar-logo {
+  min-width: 230px;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+}
+.topbar-logo img {
+  filter: drop-shadow(0 0 16px rgba(53, 213, 255, 0.5));
+}
+.brand-mark {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.brand-title {
+  font-size: 16px;
+  font-weight: 800;
+}
+.brand-title span {
+  color: var(--green);
+  text-shadow: 0 0 14px rgba(32, 247, 162, 0.46);
+}
+.brand-sub {
+  color: var(--text2);
+  font-size: 10px;
+  letter-spacing: 1.8px;
+}
+.sidebar {
+  background: linear-gradient(180deg, rgba(5, 14, 27, 0.92), rgba(4, 10, 20, 0.86));
+  border-right-color: rgba(53, 213, 255, 0.18);
+  box-shadow: inset -1px 0 0 rgba(32, 247, 162, 0.08);
+}
+.nav-section { color: rgba(53, 213, 255, 0.62); }
+.nav-item {
+  margin: 3px 10px;
+  border: 1px solid transparent;
+  border-left: 3px solid transparent;
+  border-radius: 8px;
+}
+.nav-item:hover {
+  background: rgba(53, 213, 255, 0.08);
+  border-color: rgba(53, 213, 255, 0.14);
+}
+.nav-item.active {
+  background: linear-gradient(90deg, rgba(53, 213, 255, 0.17), rgba(32, 247, 162, 0.08));
+  border-color: rgba(53, 213, 255, 0.24);
+  border-left-color: var(--green);
+  box-shadow: inset 0 0 18px rgba(53, 213, 255, 0.08);
+}
+.content { padding: 22px; }
+.panel.active { animation: panelIn .24s ease-out; }
+@keyframes panelIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+.card,
+.metric,
+.signal-card,
+.position-card,
+.journal-shell,
+.journal-summary,
+.journal-hero,
+.journal-day,
+.journal-week,
+.mini-stat {
+  position: relative;
+  background:
+    linear-gradient(145deg, rgba(9, 24, 42, 0.94), rgba(6, 16, 30, 0.9)),
+    radial-gradient(circle at top right, rgba(53, 213, 255, 0.08), transparent 34%);
+  border-color: var(--border);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+}
+.card::before,
+.metric::before,
+.signal-card::before,
+.journal-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(53, 213, 255, 0.7), rgba(32, 247, 162, 0.42), transparent);
+  opacity: .75;
+}
+.card-title,
+.metric-label,
+.signal-name,
+.mini-stat-label {
+  color: #9fd8e9;
+  letter-spacing: 1.3px;
+}
+.metric-value,
+.signal-val,
+.nifty-price {
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 18px rgba(53, 213, 255, 0.16);
+}
+.metrics-grid { grid-template-columns: repeat(4, minmax(170px, 1fr)); }
+.metric { min-height: 104px; }
+.metric::after {
+  content: "₹";
+  position: absolute;
+  right: 14px;
+  bottom: 2px;
+  color: rgba(53, 213, 255, 0.08);
+  font-size: 58px;
+  font-weight: 800;
+}
+.nifty-ticker {
+  background: linear-gradient(135deg, rgba(53, 213, 255, 0.13), rgba(32, 247, 162, 0.08));
+  border-color: rgba(53, 213, 255, 0.28);
+  box-shadow: inset 0 0 20px rgba(53, 213, 255, 0.07);
+}
+.nifty-label {
+  color: var(--green);
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+}
+.status-pill,
+.toggle-group,
+button,
+.btn,
+input,
+select,
+textarea {
+  background: rgba(7, 20, 35, 0.8);
+  border-color: rgba(53, 213, 255, 0.18);
+}
+button:hover,
+.btn:hover {
+  background: rgba(53, 213, 255, 0.14);
+  border-color: rgba(53, 213, 255, 0.4);
+  box-shadow: var(--ink-glow);
+}
+.btn-green,
+.toggle-btn.active {
+  background: linear-gradient(135deg, rgba(32, 247, 162, 0.18), rgba(53, 213, 255, 0.1));
+  border-color: rgba(32, 247, 162, 0.36);
+  color: var(--green);
+}
+.btn-red {
+  background: linear-gradient(135deg, rgba(255, 77, 109, 0.18), rgba(255, 209, 102, 0.06));
+}
+.trade-table th {
+  color: #9fd8e9;
+  background: rgba(53, 213, 255, 0.035);
+}
+.trade-table tr:hover td { background: rgba(53, 213, 255, 0.055); }
+.chart-wrap,
+.candle-wrap {
+  background:
+    linear-gradient(rgba(53, 213, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(53, 213, 255, 0.035) 1px, transparent 1px),
+    rgba(3, 10, 20, 0.36);
+  background-size: 28px 28px;
+  border-radius: var(--radius);
+}
+.cockpit-hero {
+  display: grid;
+  grid-template-columns: minmax(320px, .95fr) minmax(0, 1.05fr);
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.cockpit-banner {
+  position: relative;
+  min-height: 188px;
+  padding: 18px;
+  border: 1px solid rgba(53, 213, 255, 0.22);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(circle at 50% 45%, rgba(32, 247, 162, 0.17), transparent 28%),
+    radial-gradient(circle at 80% 10%, rgba(53, 213, 255, 0.16), transparent 26%),
+    linear-gradient(135deg, rgba(9, 31, 55, 0.95), rgba(4, 15, 28, 0.92));
+  box-shadow: 0 18px 45px rgba(0, 0, 0, .28), inset 0 0 34px rgba(53, 213, 255, .05);
+  overflow: hidden;
+}
+.cockpit-banner::before {
+  content: "";
+  position: absolute;
+  inset: 18px;
+  border: 1px solid rgba(53, 213, 255, 0.12);
+  border-radius: 12px;
+  background:
+    linear-gradient(90deg, transparent 0 48%, rgba(53, 213, 255, .08) 49% 51%, transparent 52% 100%),
+    linear-gradient(rgba(53, 213, 255, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 24px;
+}
+.cockpit-radar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.radar-chip {
+  min-height: 188px;
+  padding: 16px;
+  border: 1px solid rgba(53, 213, 255, 0.18);
+  border-radius: var(--radius);
+  background:
+    linear-gradient(160deg, rgba(7, 22, 38, 0.9), rgba(4, 13, 24, 0.86)),
+    radial-gradient(circle at top right, rgba(32, 247, 162, 0.12), transparent 36%);
+  overflow: hidden;
+  position: relative;
+}
+.radar-chip::after {
+  content: "";
+  position: absolute;
+  inset: auto -20px -34px auto;
+  width: 110px;
+  height: 110px;
+  border-radius: 50%;
+  border: 1px solid rgba(53, 213, 255, 0.13);
+}
+.radar-label {
+  color: #9fd8e9;
+  font-size: 10px;
+  letter-spacing: 1.3px;
+  text-transform: uppercase;
+}
+.radar-value {
+  margin-top: 16px;
+  color: var(--text);
+  font-size: 23px;
+  font-weight: 800;
+}
+.radar-sub {
+  margin-top: 8px;
+  color: var(--text2);
+  font-size: 12px;
+}
+.rupee-stream {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle, rgba(32, 247, 162, .28) 1px, transparent 1.5px),
+    linear-gradient(115deg, transparent 0 44%, rgba(53, 213, 255, 0.12) 45%, transparent 47% 100%);
+  background-size: 34px 34px, 180px 180px;
+  opacity: .32;
+  animation: streamDrift 12s linear infinite;
+}
+@keyframes streamDrift { to { background-position: 68px 68px, 180px 180px; } }
+.vault-core {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  perspective: 900px;
+}
+.vault-door {
+  position: relative;
+  width: min(68%, 330px);
+  aspect-ratio: 1.45;
+  border-radius: 18px;
+  border: 1px solid rgba(53, 213, 255, 0.32);
+  background:
+    radial-gradient(circle at 50% 48%, rgba(32, 247, 162, .2) 0 9%, transparent 10% 100%),
+    linear-gradient(135deg, rgba(14, 44, 70, .96), rgba(4, 13, 27, .96));
+  box-shadow:
+    inset 0 0 42px rgba(53, 213, 255, .12),
+    0 0 44px rgba(32, 247, 162, .13);
+  transform: rotateX(6deg);
+}
+.vault-door::before {
+  content: "";
+  position: absolute;
+  inset: 18px;
+  border: 1px solid rgba(53, 213, 255, .2);
+  border-radius: 12px;
+  box-shadow: inset 0 0 24px rgba(53, 213, 255, .08);
+}
+.vault-door::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 8px solid rgba(53, 213, 255, .25);
+  background:
+    radial-gradient(circle, rgba(32, 247, 162, .32) 0 24%, transparent 26%),
+    conic-gradient(from 90deg, rgba(32, 247, 162, .9), rgba(53, 213, 255, .2), rgba(255, 209, 102, .72), rgba(32, 247, 162, .9));
+  box-shadow: 0 0 28px rgba(32, 247, 162, .28);
+  animation: vaultDial 16s linear infinite;
+}
+.vault-label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: end;
+  justify-items: center;
+  padding-bottom: 20px;
+  text-align: center;
+  z-index: 5;
+}
+.vault-label strong {
+  display: block;
+  font-size: 38px;
+  line-height: 1;
+  letter-spacing: 3px;
+  text-shadow: 0 0 24px rgba(53, 213, 255, .32);
+}
+.vault-label span {
+  display: block;
+  margin-top: 8px;
+  color: var(--green);
+  font-size: 11px;
+  letter-spacing: 2.4px;
+  text-transform: uppercase;
+}
+.money-rain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 4;
+}
+.money-note {
+  position: absolute;
+  top: -50px;
+  left: var(--x);
+  width: 54px;
+  height: 28px;
+  border: 1px solid rgba(32, 247, 162, .45);
+  border-radius: 5px;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255,255,255,.2) 0 12%, transparent 13%),
+    linear-gradient(135deg, rgba(32, 247, 162, .86), rgba(11, 85, 57, .9));
+  color: rgba(3, 18, 13, .8);
+  font-size: 15px;
+  font-weight: 900;
+  display: grid;
+  place-items: center;
+  opacity: .86;
+  filter: drop-shadow(0 0 10px rgba(32, 247, 162, .24));
+  transform: rotate(var(--r));
+  animation: moneyFall var(--d) linear infinite;
+  animation-delay: var(--delay);
+}
+.money-note::before,
+.money-note::after {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 1px solid rgba(4, 35, 23, .28);
+  border-radius: 3px;
+}
+.money-note::after {
+  inset: auto 6px 5px 6px;
+  height: 2px;
+  border: 0;
+  background: rgba(4, 35, 23, .25);
+}
+.option-pod {
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  width: 76px;
+  padding: 8px 10px;
+  border: 1px solid rgba(53, 213, 255, .28);
+  border-radius: 999px;
+  background: rgba(5, 17, 30, .9);
+  color: var(--text);
+  font-weight: 800;
+  text-align: center;
+  box-shadow: 0 0 22px rgba(53, 213, 255, .16);
+}
+.option-pod.ce { left: 20px; color: var(--blue); }
+.option-pod.pe { right: 20px; color: var(--red); }
+.rupee-orbit {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  z-index: 3;
+  transform: translateX(-50%);
+  color: var(--green);
+  font-size: 28px;
+  font-weight: 900;
+  text-shadow: 0 0 22px rgba(32, 247, 162, .42);
+}
+@keyframes vaultDial { to { transform: translate(-50%, -50%) rotate(360deg); } }
+@keyframes moneyFall {
+  0% { transform: translate3d(0, -70px, 0) rotate(var(--r)); opacity: 0; }
+  10% { opacity: .88; }
+  55% { transform: translate3d(var(--drift), 118px, 0) rotate(calc(var(--r) + 68deg)); }
+  100% { transform: translate3d(calc(var(--drift) * -0.45), 265px, 0) rotate(calc(var(--r) + 140deg)); opacity: 0; }
+}
+@media (max-width: 1100px) {
+  .main { grid-template-columns: 78px 1fr; }
+  .sidebar .nav-section { font-size: 0; padding-top: 10px; }
+  .nav-item { justify-content: center; padding: 11px 8px; font-size: 0; }
+  .nav-icon { width: 19px; height: 19px; }
+  .cockpit-hero { grid-template-columns: 1fr; }
+  .cockpit-banner { min-height: 240px; }
+  .metrics-grid, .mini-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  body { overflow: auto; }
+  html,
+  body,
+  .app,
+  .topbar,
+  .main,
+  .content {
+    max-width: 100vw;
+    min-width: 0;
+  }
+  .app { height: auto; min-height: 100vh; overflow-x: hidden; }
+  .topbar {
+    display: grid;
+    grid-template-columns: 1fr;
+    align-items: stretch;
+    overflow-x: hidden;
+  }
+  .topbar-logo {
+    width: 100%;
+    min-width: 0;
+  }
+  .main { grid-template-columns: minmax(0, 1fr); overflow: hidden; }
+  .sidebar { display: flex; overflow-x: auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .nav-section { display: none; }
+  .nav-item { flex: 0 0 auto; font-size: 12px; justify-content: flex-start; }
+  .content { overflow: visible; padding: 14px; }
+  .metrics-grid, .mini-stats, .signal-grid { grid-template-columns: 1fr; }
+  .topbar-right {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    min-width: 0;
+    margin-left: 0;
+    overflow-x: hidden;
+    gap: 8px;
+  }
+  .topbar-right > * {
+    min-width: 0 !important;
+    width: 100%;
+  }
+  .topbar .nifty-ticker {
+    grid-column: 1 / -1;
+    justify-content: center;
+  }
+  .topbar .toggle-group {
+    grid-column: 1 / -1;
+    min-width: 0 !important;
+    width: 100%;
+  }
+  .topbar button {
+    width: 100%;
+    white-space: nowrap;
+  }
+  .panel > div[style*="grid-template-columns"],
+  .card div[style*="grid-template-columns"] {
+    grid-template-columns: 1fr !important;
+  }
+  .journal-calendar-grid {
+    min-width: 640px;
+  }
+  .cockpit-banner { min-height: 220px; }
+  .cockpit-radar { grid-template-columns: 1fr; }
+  .radar-chip { min-height: 112px; }
+  .vault-door { width: min(78%, 320px); }
+  .vault-label strong { font-size: 31px; }
+  .option-pod { top: auto; bottom: 22px; }
+  .rupee-orbit { top: 22px; bottom: auto; }
+}
 </style>
 </head>
 <body>
@@ -229,7 +738,10 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
   <div class="topbar">
     <div class="topbar-logo">
       <img src="{{ url_for('static', filename='images/algo-trading-bot-logo.png') }}" alt="Algo Trading Bot logo">
-      <div>Nifty<span>Bot</span></div>
+      <div class="brand-mark">
+        <div class="brand-title">Nifty<span>Bot</span></div>
+        <div class="brand-sub">Rupee Options Cockpit</div>
+      </div>
     </div>
     <div class="topbar-right">
       <div class="nifty-ticker" style="padding:5px 12px;margin:0">
@@ -307,11 +819,60 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           <span>🚫</span><span id="blocked-msg">Trading blocked</span>
         </div>
 
+        <div class="cockpit-hero">
+          <div class="cockpit-banner">
+            <div class="rupee-stream"></div>
+            <div class="vault-core">
+              <div class="vault-door"></div>
+              <div class="money-rain">
+                <span class="money-note" style="--x:9%;--r:-13deg;--d:9.8s;--delay:-1s;--drift:42px">₹</span>
+                <span class="money-note" style="--x:23%;--r:18deg;--d:11.4s;--delay:-5s;--drift:-28px">₹</span>
+                <span class="money-note" style="--x:38%;--r:-24deg;--d:10.6s;--delay:-2.8s;--drift:34px">₹</span>
+                <span class="money-note" style="--x:54%;--r:10deg;--d:12.2s;--delay:-7s;--drift:-36px">₹</span>
+                <span class="money-note" style="--x:68%;--r:-8deg;--d:10.9s;--delay:-4.2s;--drift:24px">₹</span>
+                <span class="money-note" style="--x:81%;--r:22deg;--d:12.8s;--delay:-8.5s;--drift:-30px">₹</span>
+                <span class="money-note" style="--x:46%;--r:31deg;--d:13.6s;--delay:-10s;--drift:18px">₹</span>
+              </div>
+              <div class="vault-label">
+                <div>
+                  <strong>₹ LOCKER</strong>
+                  <span>NIFTY Options Vault</span>
+                </div>
+              </div>
+              <div class="option-pod ce">CE</div>
+              <div class="option-pod pe">PE</div>
+              <div class="rupee-orbit">₹</div>
+            </div>
+          </div>
+          <div class="cockpit-radar">
+            <div class="radar-chip">
+              <div class="radar-label">Underlying</div>
+              <div class="radar-value">NIFTY 50</div>
+              <div class="radar-sub">Index options focus</div>
+            </div>
+            <div class="radar-chip">
+              <div class="radar-label">Rupee Desk</div>
+              <div class="radar-value">₹ Live Funds</div>
+              <div class="radar-sub">Dhan balance on dashboard</div>
+            </div>
+            <div class="radar-chip">
+              <div class="radar-label">Option Matrix</div>
+              <div class="radar-value">CE / PE Matrix</div>
+              <div class="radar-sub">ATM, ITM, OTM view</div>
+            </div>
+          </div>
+        </div>
+
         <div class="metrics-grid">
           <div class="metric">
             <div class="metric-label">Portfolio</div>
             <div class="metric-value" id="d-portfolio">₹1,00,000</div>
             <div class="metric-sub">Paper capital</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Dhan Balance</div>
+            <div class="metric-value neutral" id="d-dhan-balance">—</div>
+            <div class="metric-sub" id="d-dhan-balance-sub">Broker funds</div>
           </div>
           <div class="metric">
             <div class="metric-label">Today's P&L</div>
@@ -376,7 +937,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           <div class="card">
             <div class="card-title">ATM Call (CE)</div>
             <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
-              <div style="font-size:24px;font-weight:700" id="dash-ce-price">â€”</div>
+              <div style="font-size:24px;font-weight:700" id="dash-ce-price">—</div>
               <div style="font-size:12px;color:var(--text2);text-align:right" id="dash-ce-meta">Waiting for ATM CE...</div>
             </div>
             <div class="chart-wrap" style="height:140px;margin-top:10px">
@@ -386,7 +947,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
           <div class="card">
             <div class="card-title">ATM Put (PE)</div>
             <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
-              <div style="font-size:24px;font-weight:700" id="dash-pe-price">â€”</div>
+              <div style="font-size:24px;font-weight:700" id="dash-pe-price">—</div>
               <div style="font-size:12px;color:var(--text2);text-align:right" id="dash-pe-meta">Waiting for ATM PE...</div>
             </div>
             <div class="chart-wrap" style="height:140px;margin-top:10px">
@@ -747,7 +1308,7 @@ input[type=checkbox] { width: auto; accent-color: var(--blue); }
             <div class="form-group"><label>Entry window end</label><input type="time" id="cfg-entry-end" value="14:30"></div>
             <div class="form-group"><label>Force exit time</label><input type="time" id="cfg-force-exit" value="15:15"></div>
             <div class="form-group"><label>Candle interval (min)</label>
-              <select id="cfg-candle"><option>1</option><option selected>5</option><option>15</option><option>60</option></select>
+              <select id="cfg-candle"><option>1</option><option>3</option><option selected>5</option><option>15</option><option>60</option></select>
             </div>
           </div>
           <div style="background:var(--amber-bg);border:1px solid rgba(210,153,34,0.3);border-radius:var(--radius);padding:10px 14px;font-size:12px;color:var(--amber)">
@@ -931,8 +1492,8 @@ function updateOptionCharts(rows, latest) {
     peChart.data.datasets[0].data = cleanRows.map(r => r.pe_close != null ? Number(r.pe_close) : null);
     peChart.update('none');
   }
-  document.getElementById('dash-ce-price').textContent = latest?.ce_close != null ? 'â‚¹' + Number(latest.ce_close).toFixed(2) : 'â€”';
-  document.getElementById('dash-pe-price').textContent = latest?.pe_close != null ? 'â‚¹' + Number(latest.pe_close).toFixed(2) : 'â€”';
+  document.getElementById('dash-ce-price').textContent = latest?.ce_close != null ? '₹' + Number(latest.ce_close).toFixed(2) : '—';
+  document.getElementById('dash-pe-price').textContent = latest?.pe_close != null ? '₹' + Number(latest.pe_close).toFixed(2) : '—';
   document.getElementById('dash-ce-meta').textContent = latest ? `${latest.ce_symbol || 'ATM CE'} | Strike ${latest.atm_strike ?? '--'} | ${latest.timestamp}` : 'Waiting for ATM CE...';
   document.getElementById('dash-pe-meta').textContent = latest ? `${latest.pe_symbol || 'ATM PE'} | Strike ${latest.atm_strike ?? '--'} | ${latest.timestamp}` : 'Waiting for ATM PE...';
 }
@@ -941,6 +1502,11 @@ function fmtRs(v) {
   const n = Number(v || 0);
   const sign = n > 0 ? '+' : n < 0 ? '-' : '';
   return sign + '₹' + Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+}
+function fmtRsPlain(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  return '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 });
 }
 function rs2(v) {
   return v != null ? 'Rs. ' + Number(v).toFixed(2) : '--';
@@ -1246,25 +1812,38 @@ async function pollDhanConnection() {
     const tokenGenerated = document.getElementById('dhan-token-generated');
     const tokenExpiry = document.getElementById('dhan-token-expiry');
     const marginEl = document.getElementById('dhan-available-margin');
+    const dashBalance = document.getElementById('d-dhan-balance');
+    const dashBalanceSub = document.getElementById('d-dhan-balance-sub');
+    const dhanBalance = Number(data.account_balance ?? data.available_margin);
     if (data.ok) {
       pill.classList.remove('bad');
       pill.classList.add('good');
       dot.className = 'dot good';
       text.textContent = 'Dhan connected';
       if (statusLine) statusLine.textContent = 'Connected';
+      if (dashBalance) {
+        dashBalance.textContent = Number.isFinite(dhanBalance) && dhanBalance > 0 ? fmtRsPlain(dhanBalance) : '—';
+        dashBalance.className = 'metric-value ' + (Number.isFinite(dhanBalance) && dhanBalance > 0 ? 'pos' : 'neutral');
+      }
+      if (dashBalanceSub) dashBalanceSub.textContent = 'Available broker balance';
     } else {
       pill.classList.remove('good');
       pill.classList.add('bad');
       dot.className = 'dot bad';
       text.textContent = 'Dhan disconnected';
       if (statusLine) statusLine.textContent = data.msg || 'Disconnected';
+      if (dashBalance) {
+        dashBalance.textContent = '—';
+        dashBalance.className = 'metric-value neutral';
+      }
+      if (dashBalanceSub) dashBalanceSub.textContent = data.msg || 'Broker disconnected';
     }
     const token = data.token || {};
     if (statusClient) statusClient.textContent = token.client_id || '-';
     if (tokenGenerated) tokenGenerated.textContent = fmtDateTime(token.generated_at);
     if (tokenExpiry) tokenExpiry.textContent = fmtDateTime(token.expires_at);
     if (marginEl) {
-      const margin = Number(data.available_margin || 0);
+      const margin = Number(data.available_margin || data.account_balance || 0);
       marginEl.textContent = margin > 0 ? '₹' + margin.toLocaleString('en-IN', { maximumFractionDigits: 0 }) : '-';
     }
     return data;
@@ -1278,7 +1857,7 @@ async function loadAtmData() {
 async function refreshStoredDataPanel() {
   try {
     const tradesPromise = fetch(API + '/api/trades?limit=5000').then(r => r.json()).catch(() => []);
-    const atmPromise = fetch(API + `/api/data/atm?limit=100&page=${atmDataPage}&page_size=${atmPageSize}`).then(r => r.json()).catch(() => null);
+    const atmPromise = fetch(API + `/api/data/atm?interval=3&limit=100&page=${atmDataPage}&page_size=${atmPageSize}`).then(r => r.json()).catch(() => null);
 
     const trades = await tradesPromise;
     journalTrades = Array.isArray(trades) ? trades : [];
@@ -1307,7 +1886,7 @@ async function refreshStoredDataPanel() {
     updateLiveMarketTiles(lastBotState?.market_snapshot || null, lastBotState || null);
 
     document.getElementById('atm-meta').textContent = data.latest
-      ? `Latest stored bar: ${data.latest.timestamp} | CE ${data.latest.ce_symbol || '--'}: ${data.latest.ce_close != null ? Number(data.latest.ce_close).toFixed(2) : 'NA'} | PE ${data.latest.pe_symbol || '--'}: ${data.latest.pe_close != null ? Number(data.latest.pe_close).toFixed(2) : 'NA'}`
+      ? `Latest ${data.interval_minutes || 3}-min bar: ${data.latest.timestamp} | CE ${data.latest.ce_symbol || '--'}: ${data.latest.ce_close != null ? Number(data.latest.ce_close).toFixed(2) : 'NA'} | PE ${data.latest.pe_symbol || '--'}: ${data.latest.pe_close != null ? Number(data.latest.pe_close).toFixed(2) : 'NA'}`
       : 'No stored bars available';
 
     document.getElementById('atm-page-info').textContent = `Page ${pager.page || 1} of ${pager.total_pages || 1}`;

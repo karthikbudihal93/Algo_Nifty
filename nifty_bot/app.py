@@ -96,6 +96,7 @@ config_mtime = None
 CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
 TRADE_CSV_FILE = os.path.join(LOGS_DIR, "trades.csv")
 LEGACY_TRADE_JSON_FILE = os.path.join(LOGS_DIR, "trades.json")
+SCALP_TRADE_JSON_FILE = os.path.join(LOGS_DIR, "trades_scalp_5s.json")
 HISTORICAL_DATA_FILE = os.path.join(DATA_DIR, "nifty_50_daily.csv")
 DHAN_DATA_DIR = os.path.join(DATA_DIR, "dhan")
 DHAN_SECURITY_MASTER_FILE = os.path.join(DHAN_DATA_DIR, "security_id_list.csv")
@@ -182,7 +183,7 @@ def load_config():
     config["trailing_sl_pct"] = max(0.0, safe_float(config.get("trailing_sl_pct", 2), 2.0) or 2.0)
     config["scalping_sl_pct"] = max(0.0, safe_float(config.get("scalping_sl_pct", 2), 2.0) or 2.0)
     config["scalping_tp_pct"] = max(0.0, safe_float(config.get("scalping_tp_pct", 7), 7.0) or 7.0)
-    config["scalping_trailing_sl_pct"] = max(0.0, safe_float(config.get("scalping_trailing_sl_pct", 1), 1.0) or 1.0)
+    config["scalping_trailing_sl_pct"] = normalize_percent_setting(config.get("scalping_trailing_sl_pct", 1), 1.0, 0.0, 100.0)
     config["live_price_poll_interval_seconds"] = max(1, int(safe_float(config.get("live_price_poll_interval_seconds"), 5) or 5))
     if config.get("dhan_access_token") and last_dhan_token_renewal_at == 0.0:
         last_dhan_token_renewal_at = time.time()
@@ -277,28 +278,86 @@ def _load_trade_rows_from_csv(path):
             rows.append(decoded)
     return rows
 
+def _load_trade_rows_from_json(path):
+    with open(path, "r", encoding="utf-8") as f:
+        rows = json.load(f)
+    return rows if isinstance(rows, list) else []
+
+def _trade_identity(entry):
+    return tuple(str(entry.get(key) or "") for key in (
+        "timestamp",
+        "type",
+        "mode",
+        "option_type",
+        "strike",
+        "entry_price",
+        "exit_price",
+        "qty",
+        "pnl",
+        "reason",
+    ))
+
 def _trade_sort_key(entry):
     return (
         safe_float(entry.get("id"), 0) or 0,
         str(entry.get("timestamp") or ""),
     )
 
+def get_paper_reset_at():
+    reset_at = pd.to_datetime(config.get("paper_reset_at"), errors="coerce")
+    return reset_at.to_pydatetime() if pd.notna(reset_at) else None
+
+def trade_is_after_reset(trade, reset_at=None):
+    reset_at = reset_at if reset_at is not None else get_paper_reset_at()
+    if reset_at is None:
+        return True
+    trade_ts = pd.to_datetime(trade.get("timestamp"), errors="coerce")
+    if pd.isna(trade_ts):
+        return False
+    return trade_ts.to_pydatetime() >= reset_at
+
+def realized_trades_for_metrics():
+    reset_at = get_paper_reset_at()
+    return [
+        t for t in trade_log
+        if str(t.get("type")) == "EXIT" and trade_is_after_reset(t, reset_at)
+    ]
+
+def _normalize_trade_rows(rows):
+    unique = {}
+    for row in rows:
+        if isinstance(row, dict):
+            unique[_trade_identity(row)] = row
+    ordered = sorted(
+        unique.values(),
+        key=lambda row: (
+            str(row.get("timestamp") or ""),
+            safe_float(row.get("id"), 0) or 0,
+        ),
+    )
+    for idx, row in enumerate(ordered, start=1):
+        row["id"] = idx
+    return list(reversed(ordered))
+
 def load_trades():
     global trade_log
+    loaded_rows = []
+    csv_rows = []
     if os.path.exists(TRADE_CSV_FILE):
-        trade_log = _load_trade_rows_from_csv(TRADE_CSV_FILE)
-    elif os.path.exists(LEGACY_TRADE_JSON_FILE):
-        with open(LEGACY_TRADE_JSON_FILE) as f:
-            trade_log = json.load(f)
+        csv_rows = _load_trade_rows_from_csv(TRADE_CSV_FILE)
+        loaded_rows.extend(csv_rows)
+    for path in (LEGACY_TRADE_JSON_FILE, SCALP_TRADE_JSON_FILE):
+        if os.path.exists(path):
+            loaded_rows.extend(_load_trade_rows_from_json(path))
+    trade_log = _normalize_trade_rows(loaded_rows)
+    if loaded_rows and (not os.path.exists(TRADE_CSV_FILE) or len(trade_log) != len(csv_rows)):
         save_trades()
-    else:
-        trade_log = []
 
 def restore_bot_metrics_from_trades():
     initial_capital = config.get("initial_capital", 10000)
     today = datetime.date.today()
 
-    realized_trades = [t for t in trade_log if str(t.get("type")) == "EXIT"]
+    realized_trades = realized_trades_for_metrics()
     total_pnl = round(sum(safe_float(t.get("pnl"), 0.0) or 0.0 for t in realized_trades), 2)
     today_realized = [
         t for t in realized_trades
@@ -315,7 +374,7 @@ def restore_bot_metrics_from_trades():
 
 def refresh_daily_metrics_from_trades(today=None):
     today = today or datetime.date.today()
-    realized_trades = [t for t in trade_log if str(t.get("type")) == "EXIT"]
+    realized_trades = realized_trades_for_metrics()
     today_realized = [
         t for t in realized_trades
         if parse_iso_date(str(t.get("timestamp", ""))[:10], fallback=None) == today
@@ -347,7 +406,7 @@ def reset_daily_metrics_if_due(now=None):
 def restore_open_position_from_trades():
     open_trade = None
     ordered_trades = sorted(
-        [t for t in trade_log if isinstance(t, dict)],
+        [t for t in trade_log if isinstance(t, dict) and trade_is_after_reset(t)],
         key=lambda t: (
             safe_float(t.get("id"), 0) or 0,
             str(t.get("timestamp") or ""),
@@ -2111,6 +2170,8 @@ def update_open_position_from_snapshot(snapshot, refreshed_at=None):
     pos["pnl_source"] = "Dhan option chain"
     pos["broker_position_updated_at"] = (refreshed_at or datetime.datetime.now()).isoformat(timespec="seconds")
     bot_state["last_update"] = pos["broker_position_updated_at"]
+    if bot_state.get("running"):
+        close_paper_position_if_exit_hit(current_price)
     return True
 
 def get_live_market_snapshot(force=False):
@@ -2341,6 +2402,25 @@ def extract_available_margin(fund_limits_response):
     )
     return find_numeric_value(fund_limits_response, keys)
 
+def extract_account_balance(fund_limits_response):
+    keys = (
+        "availabelBalance",
+        "availableBalance",
+        "available_balance",
+        "availableMargin",
+        "available_margin",
+        "netAvailableBalance",
+        "net_available_balance",
+        "balance",
+        "accountBalance",
+        "account_balance",
+        "ledgerBalance",
+        "ledger_balance",
+        "clearBalance",
+        "clear_balance",
+    )
+    return find_numeric_value(fund_limits_response, keys)
+
 def get_position_sizing_capital(mode, fallback_capital):
     fallback = safe_float(fallback_capital, 0.0) or 0.0
     if mode != "live":
@@ -2536,6 +2616,88 @@ def reset_bot_state(clear_trades=False):
         trade_log = []
         save_trades()
 
+def get_open_position_risk_profile(position):
+    strategy_mode = str(
+        position.get("strategy_mode") or config.get("strategy_mode", "classic") or "classic"
+    ).strip().lower()
+    defaults = get_risk_profile(config, strategy_mode)
+    return {
+        "strategy_mode": strategy_mode,
+        "sl_pct": normalize_percent_setting(position.get("sl_pct"), defaults["sl_pct"]),
+        "tp_pct": normalize_percent_setting(position.get("tp_pct"), defaults["tp_pct"]),
+        "trailing_sl_pct": normalize_percent_setting(position.get("trailing_sl_pct"), defaults["trailing_sl_pct"]),
+    }
+
+def refresh_open_position_risk_prices(position, risk_profile, current_price):
+    entry_price = safe_float(position.get("entry_price"), 0.0) or 0.0
+    peak_price = max(
+        safe_float(position.get("peak_price")) or entry_price,
+        safe_float(current_price, entry_price) or entry_price,
+    )
+    position["peak_price"] = round(peak_price, 2)
+    position["sl_value"] = round(entry_price * (1 - risk_profile["sl_pct"] / 100.0), 2)
+    position["tp_value"] = round(entry_price * (1 + risk_profile["tp_pct"] / 100.0), 2)
+    if risk_profile["trailing_sl_pct"] > 0 and peak_price > entry_price:
+        position["trailing_stop_price"] = round(peak_price * (1 - risk_profile["trailing_sl_pct"] / 100.0), 2)
+    return peak_price
+
+def close_paper_open_position(current_price, exit_reason, risk_profile):
+    pos = bot_state.get("open_position")
+    if not pos:
+        return False
+    exit_price = round(safe_float(current_price, pos["entry_price"]) or pos["entry_price"], 2)
+    pnl = round((exit_price - pos["entry_price"]) * pos["qty"] - 40, 2)
+    bot_state["today_pnl"] = round(bot_state["today_pnl"] + pnl, 2)
+    bot_state["total_pnl"] = round(bot_state["total_pnl"] + pnl, 2)
+    bot_state["portfolio"] = round(bot_state["portfolio"] + pnl, 2)
+    bot_state["total_trades"] += 1
+    bot_state["trades_today"] += 1
+    if pnl > 0:
+        bot_state["wins"] += 1
+    add_trade("EXIT", pos["option_type"], pos["strike"],
+              pos["entry_price"], exit_price, pos["qty"], pnl, exit_reason, {
+              "security_id": pos.get("security_id"),
+              "entry_order_id": pos.get("entry_order_id"),
+              "super_order_id": pos.get("super_order_id"),
+              "strategy_mode": risk_profile["strategy_mode"],
+              "sl_pct": risk_profile["sl_pct"],
+              "tp_pct": risk_profile["tp_pct"],
+              "trailing_sl_pct": risk_profile["trailing_sl_pct"],
+          })
+    bot_state["open_position"] = None
+    bot_state["last_update"] = datetime.datetime.now().isoformat()
+    logger.info("[BOT] PAPER EXIT %s %s pnl=₹%s reason=%s",
+                pos["option_type"], pos["strike"], pnl, exit_reason)
+    return True
+
+def close_paper_position_if_exit_hit(current_price):
+    pos = bot_state.get("open_position")
+    if not pos or bot_state.get("mode") != "paper":
+        return False
+    entry_price = safe_float(pos.get("entry_price"))
+    curr_premium = safe_float(current_price)
+    if entry_price is None or entry_price <= 0 or curr_premium is None:
+        return False
+
+    risk_profile = get_open_position_risk_profile(pos)
+    peak_price = refresh_open_position_risk_prices(pos, risk_profile, curr_premium)
+    pct_chg = (curr_premium - entry_price) / entry_price * 100
+
+    exit_reason = None
+    if pct_chg <= -risk_profile["sl_pct"]:
+        exit_reason = f"Stop loss hit ({risk_profile['sl_pct']}%)"
+    elif pct_chg >= risk_profile["tp_pct"]:
+        exit_reason = f"Target hit ({risk_profile['tp_pct']}%)"
+    elif risk_profile["trailing_sl_pct"] > 0 and peak_price > entry_price:
+        trailing_stop_price = peak_price * (1 - risk_profile["trailing_sl_pct"] / 100)
+        if curr_premium <= trailing_stop_price:
+            exit_reason = f"Trailing stop hit ({risk_profile['trailing_sl_pct']}%)"
+
+    if not exit_reason:
+        apply_risk_profile(pos, risk_profile)
+        return False
+    return close_paper_open_position(curr_premium, exit_reason, risk_profile)
+
 def refresh_live_open_position_prices(force=False):
     now = datetime.datetime.now()
     last_refresh = bot_state.get("last_live_price_update")
@@ -2599,6 +2761,8 @@ def refresh_live_open_position_prices(force=False):
                     pos["current_price"] = curr_premium
                     pos["unrealized"] = unrealized
                     pos["broker_position_updated_at"] = now.isoformat()
+            if bot_state.get("running"):
+                close_paper_position_if_exit_hit(pos.get("current_price"))
             changed = True
         except Exception as e:
             logger.warning("Live 5-second option refresh unavailable, keeping latest price: %s", e)
@@ -2755,7 +2919,12 @@ def bot_tick():
             exit_reason = f"Stop loss hit ({sl_pct}%)"
         elif not exit_reason and not broker_managed_live_exit and pct_chg >= tp_pct:
             exit_reason = f"Target hit ({tp_pct}%)"
-        elif not exit_reason and not broker_managed_live_exit and peak_price > pos["entry_price"]:
+        elif (
+            not exit_reason and
+            not broker_managed_live_exit and
+            peak_price > pos["entry_price"] and
+            (risk_profile["strategy_mode"] != "scalping" or tsl_pct > 0)
+        ):
             trailing_stop_price = peak_price * (1 - tsl_pct / 100)
             bot_state["open_position"]["trailing_stop_price"] = round(trailing_stop_price, 2)
             if curr_premium <= trailing_stop_price:
@@ -3387,11 +3556,106 @@ def api_dhan_status():
         "token": get_dhan_status(),
     })
 
+def build_live_option_candle_dashboard_rows(interval_minutes=3):
+    path = LIVE_OPTION_CANDLES_3M_FILE if int(interval_minutes) == 3 else LIVE_OPTION_CANDLES_5M_FILE
+    if not os.path.exists(path):
+        return path, []
+
+    frame = pd.read_csv(path)
+    if frame.empty or "timestamp" not in frame.columns:
+        return path, []
+
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"], errors="coerce")
+    frame = frame.dropna(subset=["timestamp"]).sort_values("timestamp")
+    if frame.empty:
+        return path, []
+    frame["_input_order"] = range(len(frame))
+    frame = frame.sort_values(["timestamp", "_input_order"]).drop_duplicates(
+        subset=["timestamp", "label", "option_type"],
+        keep="last",
+    )
+
+    prefix_by_leg = {
+        ("ATM", "CE"): "ce",
+        ("ATM", "PE"): "pe",
+        ("1_ITM", "CE"): "itm_ce",
+        ("1_ITM", "PE"): "itm_pe",
+        ("1_OTM", "CE"): "otm_ce",
+        ("1_OTM", "PE"): "otm_pe",
+    }
+    rows_by_ts = {}
+
+    for _, item in frame.iterrows():
+        timestamp = item["timestamp"]
+        ts_key = timestamp.strftime("%Y-%m-%d %H:%M:%S")
+        label = str(item.get("label") or "").strip().upper()
+        option_type = str(item.get("option_type") or "").strip().upper()
+        prefix = prefix_by_leg.get((label, option_type))
+        if not prefix:
+            continue
+
+        row = rows_by_ts.setdefault(ts_key, {
+            "timestamp": ts_key,
+            "close": safe_float(item.get("nifty_price")),
+            "atm_strike": safe_float(item.get("atm_strike")),
+            "interval_minutes": int(interval_minutes),
+        })
+        nifty_price = safe_float(item.get("nifty_price"))
+        atm_strike = safe_float(item.get("atm_strike"))
+        if nifty_price is not None:
+            row["close"] = nifty_price
+        if atm_strike is not None:
+            row["atm_strike"] = int(round(atm_strike))
+
+        row[f"{prefix}_symbol"] = item.get("trading_symbol")
+        row[f"{prefix}_security_id"] = str(item.get("security_id") or "")
+        row[f"{prefix}_strike"] = int(round(safe_float(item.get("strike"), 0) or 0))
+        row[f"{prefix}_expiry"] = item.get("expiry")
+        for col in ["open", "high", "low", "close"]:
+            value = safe_float(item.get(col))
+            if value is not None:
+                row[f"{prefix}_{col}"] = value
+
+    rows = [rows_by_ts[key] for key in sorted(rows_by_ts)]
+    return path, rows
+
 @app.route("/api/data/atm")
 def api_atm_data():
     limit = min(int(request.args.get("limit", 100)), 200)
     page = max(1, int(request.args.get("page", 1)))
     page_size = min(max(1, int(request.args.get("page_size", 20))), 100)
+    interval = int(safe_float(request.args.get("interval"), 5) or 5)
+
+    if interval == 3:
+        path, live_rows = build_live_option_candle_dashboard_rows(3)
+        if not live_rows:
+            return jsonify({"ok": False, "rows": [], "msg": "No stored live 3-minute option candles found yet."})
+
+        total_rows = len(live_rows)
+        total_pages = max(1, (total_rows + page_size - 1) // page_size)
+        page = min(page, total_pages)
+        page_end = max(total_rows - ((page - 1) * page_size), 0)
+        page_start = max(page_end - page_size, 0)
+        page_rows = live_rows[page_start:page_end]
+        latest = live_rows[-1] if live_rows else None
+        return jsonify({
+            "ok": True,
+            "rows": live_rows[-limit:],
+            "page_rows": page_rows,
+            "count": total_rows,
+            "file": path,
+            "interval_minutes": 3,
+            "latest": latest,
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total_rows": total_rows,
+                "total_pages": total_pages,
+                "has_prev": page > 1,
+                "has_next": page < total_pages,
+            },
+        })
+
     path = DATA_ATM_5M_FILE if os.path.exists(DATA_ATM_5M_FILE) else ATM_SPOT_5M_FILE
     if not os.path.exists(path):
         return jsonify({"ok": False, "rows": [], "msg": "No stored ATM 5-minute data found yet."})
@@ -3485,10 +3749,12 @@ def api_test_connection():
             "dhanClientId" in limits or
             "availabelBalance" in limits
         ):
+            account_balance = extract_account_balance(limits)
             return jsonify({
                 "ok": True,
                 "msg": "Connected to Dhan",
                 "data": limits.get("data", limits),
+                "account_balance": account_balance,
                 "available_margin": extract_available_margin(limits),
                 "token": get_dhan_status(),
             })
@@ -3553,8 +3819,14 @@ def api_bot_stop():
 
 @app.route("/api/bot/reset", methods=["POST"])
 def api_bot_reset():
+    config["paper_reset_at"] = datetime.datetime.now().isoformat()
+    save_config()
     reset_bot_state()
-    return jsonify({"ok": True})
+    return jsonify({
+        "ok": True,
+        "portfolio": bot_state["portfolio"],
+        "paper_reset_at": config["paper_reset_at"],
+    })
 
 @app.route("/api/backtest", methods=["POST"])
 def api_backtest():
