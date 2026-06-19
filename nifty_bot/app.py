@@ -52,7 +52,7 @@ bot_state = {
         "combined": "neutral",
         "selected": "neutral",
         "selected_source": "classic",
-        "strategy_mode": "classic",
+        "strategy_mode": "scalping",
     },
     "last_update": None,
     "last_live_price_update": None,
@@ -116,35 +116,37 @@ MAX_DAILY_LOSS_PCT = 50
 DEFAULT_CONFIG = {
     "underlying": "NIFTY 50",
     "expiry": "weekly",
-    "strike_type": "ATM",
+    "selected_expiry": "",
+    "strike_type": "1ITM",
     "lots": 1,
     "lot_size": 65,
     "option_type": "AUTO",
-    "sl_pct": 12,
+    "sl_pct": 8,
     "tp_pct": 24,
     "trailing_sl_pct": 2,
-    "max_daily_loss_pct": 10,
+    "max_daily_loss_pct": 25,
     "rsi_period": 14,
-    "rsi_overbought": 65,
-    "rsi_oversold": 35,
+    "rsi_overbought": 60,
+    "rsi_oversold": 40,
     "ma_fast": 5,
-    "ma_slow": 20,
+    "ma_slow": 39,
     "breakout_bars": 30,
-    "strategy_mode": "classic",
+    "strategy_mode": "scalping",
     "pullback_lookback_bars": 6,
     "pullback_ema_buffer_pct": 0.5,
     "scalping_lookback_bars": 4,
     "scalping_ema_buffer_pct": 0.25,
-    "scalping_sl_pct": 2,
+    "scalping_sl_pct": 4,
     "scalping_tp_pct": 7,
-    "scalping_trailing_sl_pct": 1,
-    "signal_logic": "AND",
-    "entry_start": "09:35",
-    "entry_end": "14:30",
+    "scalping_trailing_sl_pct": 2,
+    "scalping_trailing_activation_pct": 0,
+    "signal_logic": "OR",
+    "entry_start": "09:30",
+    "entry_end": "15:00",
     "force_exit": "15:15",
-    "candle_interval": 5,
-    "use_breakout": True,
-    "use_rsi": False,
+    "candle_interval": 3,
+    "use_breakout": False,
+    "use_rsi": True,
     "use_ma": True,
     "auto_start_bot_on_launch": True,
     "auto_start_mode": "paper",
@@ -154,7 +156,7 @@ DEFAULT_CONFIG = {
     "dhan_token_refresh_interval_seconds": 43200,
     "live_price_poll_interval_seconds": 5,
     "live_order_product_type": "INTRADAY",
-    "initial_capital": 10000
+    "initial_capital": 100000
 }
 
 # ─────────────────────────────────────────
@@ -183,8 +185,11 @@ def load_config():
     config["trailing_sl_pct"] = max(0.0, safe_float(config.get("trailing_sl_pct", 2), 2.0) or 2.0)
     config["scalping_sl_pct"] = max(0.0, safe_float(config.get("scalping_sl_pct", 2), 2.0) or 2.0)
     config["scalping_tp_pct"] = max(0.0, safe_float(config.get("scalping_tp_pct", 7), 7.0) or 7.0)
-    config["scalping_trailing_sl_pct"] = normalize_percent_setting(config.get("scalping_trailing_sl_pct", 1), 1.0, 0.0, 100.0)
+    config["scalping_trailing_sl_pct"] = normalize_percent_setting(config.get("scalping_trailing_sl_pct", 2), 2.0, 0.0, 100.0)
+    config["scalping_trailing_activation_pct"] = normalize_percent_setting(config.get("scalping_trailing_activation_pct", 0), 0.0, 0.0, 500.0)
     config["live_price_poll_interval_seconds"] = max(1, int(safe_float(config.get("live_price_poll_interval_seconds"), 5) or 5))
+    selected_expiry = pd.to_datetime(config.get("selected_expiry"), errors="coerce")
+    config["selected_expiry"] = selected_expiry.date().isoformat() if pd.notna(selected_expiry) else ""
     if config.get("dhan_access_token") and last_dhan_token_renewal_at == 0.0:
         last_dhan_token_renewal_at = time.time()
     if config.get("dhan_access_token") and last_dhan_token_renewal_attempt_at == 0.0:
@@ -201,19 +206,21 @@ def normalize_percent_setting(value, default, minimum=0.0, maximum=None):
 
 def get_risk_profile(cfg=None, strategy_mode=None):
     source = cfg or config
-    mode = str(strategy_mode or source.get("strategy_mode", "classic") or "classic").strip().lower()
+    mode = str(strategy_mode or source.get("strategy_mode", "scalping") or "scalping").strip().lower()
     if mode == "scalping":
         return {
             "strategy_mode": "scalping",
             "sl_pct": normalize_percent_setting(source.get("scalping_sl_pct", 2), 2.0, 0.0, 100.0),
             "tp_pct": normalize_percent_setting(source.get("scalping_tp_pct", 7), 7.0, 0.0, 500.0),
-            "trailing_sl_pct": normalize_percent_setting(source.get("scalping_trailing_sl_pct", 1), 1.0, 0.0, 100.0),
+            "trailing_sl_pct": normalize_percent_setting(source.get("scalping_trailing_sl_pct", 2), 2.0, 0.0, 100.0),
+            "trailing_activation_pct": normalize_percent_setting(source.get("scalping_trailing_activation_pct", 0), 0.0, 0.0, 500.0),
         }
     return {
         "strategy_mode": mode,
         "sl_pct": normalize_percent_setting(source.get("sl_pct", 12), 12.0, 0.0, 100.0),
         "tp_pct": normalize_percent_setting(source.get("tp_pct", 24), 24.0, 0.0, 500.0),
         "trailing_sl_pct": normalize_percent_setting(source.get("trailing_sl_pct", 2), 2.0, 0.0, 100.0),
+        "trailing_activation_pct": 0.0,
     }
 
 def apply_risk_profile(target, risk_profile):
@@ -223,6 +230,7 @@ def apply_risk_profile(target, risk_profile):
     target["sl_pct"] = risk_profile.get("sl_pct", target.get("sl_pct"))
     target["tp_pct"] = risk_profile.get("tp_pct", target.get("tp_pct"))
     target["trailing_sl_pct"] = risk_profile.get("trailing_sl_pct", target.get("trailing_sl_pct"))
+    target["trailing_activation_pct"] = risk_profile.get("trailing_activation_pct", target.get("trailing_activation_pct"))
     return target
 
 def save_config():
@@ -274,6 +282,8 @@ def _load_trade_rows_from_csv(path):
         for row in reader:
             decoded = {}
             for key, value in row.items():
+                if key in (None, ""):
+                    continue
                 decoded[key] = _trade_cell_from_text(value)
             rows.append(decoded)
     return rows
@@ -296,6 +306,24 @@ def _trade_identity(entry):
         "pnl",
         "reason",
     ))
+
+def is_valid_trade_row(entry):
+    if not isinstance(entry, dict):
+        return False
+    trade_type = str(entry.get("type") or "").upper()
+    if trade_type not in ("ENTRY", "EXIT"):
+        return False
+    trade_ts = pd.to_datetime(entry.get("timestamp"), errors="coerce")
+    if pd.isna(trade_ts):
+        return False
+    option_type = str(entry.get("option_type") or "").upper()
+    if option_type not in ("CE", "PE"):
+        return False
+    if safe_float(entry.get("entry_price")) is None:
+        return False
+    if safe_float(entry.get("qty")) is None:
+        return False
+    return True
 
 def _trade_sort_key(entry):
     return (
@@ -326,7 +354,7 @@ def realized_trades_for_metrics():
 def _normalize_trade_rows(rows):
     unique = {}
     for row in rows:
-        if isinstance(row, dict):
+        if is_valid_trade_row(row):
             unique[_trade_identity(row)] = row
     ordered = sorted(
         unique.values(),
@@ -429,10 +457,11 @@ def restore_open_position_from_trades():
     qty = int(safe_float(open_trade.get("qty"), 0) or 0)
     lot_size = int(safe_float(config.get("lot_size"), 65) or 65)
     restored_risk = {
-        "strategy_mode": str(open_trade.get("strategy_mode") or config.get("strategy_mode", "classic") or "classic").strip().lower(),
+        "strategy_mode": str(open_trade.get("strategy_mode") or config.get("strategy_mode", "scalping") or "scalping").strip().lower(),
         "sl_pct": normalize_percent_setting(open_trade.get("sl_pct"), get_risk_profile(config, open_trade.get("strategy_mode"))["sl_pct"]),
         "tp_pct": normalize_percent_setting(open_trade.get("tp_pct"), get_risk_profile(config, open_trade.get("strategy_mode"))["tp_pct"]),
         "trailing_sl_pct": normalize_percent_setting(open_trade.get("trailing_sl_pct"), get_risk_profile(config, open_trade.get("strategy_mode"))["trailing_sl_pct"]),
+        "trailing_activation_pct": normalize_percent_setting(open_trade.get("trailing_activation_pct"), get_risk_profile(config, open_trade.get("strategy_mode"))["trailing_activation_pct"]),
     }
 
     bot_state["mode"] = str(open_trade.get("mode") or bot_state.get("mode") or "paper")
@@ -458,15 +487,15 @@ def restore_open_position_from_trades():
         "sl_pct": restored_risk["sl_pct"],
         "tp_pct": restored_risk["tp_pct"],
         "trailing_sl_pct": restored_risk["trailing_sl_pct"],
+        "trailing_activation_pct": restored_risk["trailing_activation_pct"],
         "pnl_source": "Restored from trade log",
     }
-    # Compute numeric SL/TP values for UI display
     try:
-        ep = float(bot_state["open_position"].get("entry_price", 0))
-        sp = float(bot_state["open_position"].get("sl_pct", 0))
-        tp = float(bot_state["open_position"].get("tp_pct", 0))
-        bot_state["open_position"]["sl_value"] = round(ep * (1 - sp / 100.0), 2)
-        bot_state["open_position"]["tp_value"] = round(ep * (1 + tp / 100.0), 2)
+        refresh_open_position_risk_prices(
+            bot_state["open_position"],
+            restored_risk,
+            bot_state["open_position"].get("current_price"),
+        )
     except Exception:
         pass
     logger.info(
@@ -726,6 +755,7 @@ def build_live_market_snapshot_from_option_chain(response, expiry, timestamp=Non
         "timestamp": ts.isoformat(timespec="seconds"),
         "nifty_price": round(nifty_price, 2),
         "atm_strike": atm_strike,
+        "expiry": expiry.isoformat(),
         "legs": contracts,
         "prices": {sid: info.get("price") for sid, info in contracts.items()},
         "source": "dhan_option_chain",
@@ -744,12 +774,32 @@ def extract_dhan_expiry_dates(response):
             expiries.append(dt.date())
     return sorted(set(expiries))
 
+def get_next_nifty_expiries(trade_date=None, limit=10):
+    trade_date = trade_date or datetime.date.today()
+    limit = max(2, int(limit or 10))
+    try:
+        response = get_dhan().expiry_list(13, "IDX_I")
+        expiries = [expiry for expiry in extract_dhan_expiry_dates(response) if expiry >= trade_date]
+        if expiries:
+            return expiries[:limit]
+    except Exception as e:
+        logger.warning("Dhan expiry_list unavailable, falling back to security master expiries: %s", e)
+
+    options_df = get_nifty_option_master()
+    if options_df.empty or "SEM_EXPIRY_DATE" not in options_df.columns:
+        return []
+    valid = options_df.loc[
+        options_df["SEM_EXPIRY_DATE"].notna() &
+        (options_df["SEM_EXPIRY_DATE"].dt.date >= trade_date)
+    ]
+    expiries = sorted(set(valid["SEM_EXPIRY_DATE"].dt.date.tolist()))
+    return expiries[:limit]
+
 def get_live_nifty_expiry(trade_date=None):
     global latest_live_expiry
     trade_date = trade_date or datetime.date.today()
     try:
-        response = get_dhan().expiry_list(13, "IDX_I")
-        expiries = [expiry for expiry in extract_dhan_expiry_dates(response) if expiry >= trade_date]
+        expiries = get_next_nifty_expiries(trade_date, limit=2)
         if expiries:
             latest_live_expiry = expiries[0]
             return latest_live_expiry
@@ -758,6 +808,15 @@ def get_live_nifty_expiry(trade_date=None):
     expiry = get_nearest_nifty_expiry(trade_date)
     latest_live_expiry = expiry
     return expiry
+
+def get_configured_nifty_expiry(trade_date=None):
+    trade_date = trade_date or datetime.date.today()
+    selected = pd.to_datetime(config.get("selected_expiry"), errors="coerce")
+    if pd.notna(selected):
+        selected_date = selected.date()
+        if selected_date >= trade_date:
+            return selected_date
+    return get_live_nifty_expiry(trade_date)
 
 def get_contract_from_live_snapshot(strike, option_type, snapshot=None):
     snapshot = snapshot or latest_live_market_snapshot
@@ -784,7 +843,7 @@ def get_contract_from_live_snapshot(strike, option_type, snapshot=None):
     return None, None
 
 def option_chain_collector_loop(interval_seconds=5):
-    """Continuously fetch option chain for nearest NIFTY expiry and store JSON+CSV every `interval_seconds`."""
+    """Continuously fetch option chain for the configured NIFTY expiry and store JSON+CSV."""
     logger.info("Option-chain collector started with %s second interval", interval_seconds)
     while True:
         try:
@@ -794,10 +853,11 @@ def option_chain_collector_loop(interval_seconds=5):
                 time.sleep(interval_seconds)
                 continue
 
+            reload_config_if_changed()
             today = datetime.date.today()
-            expiry = get_live_nifty_expiry(today)
+            expiry = get_configured_nifty_expiry(today)
             if expiry is None:
-                logger.warning("Option-chain collector: No nearest expiry found")
+                logger.warning("Option-chain collector: No configured expiry found")
                 time.sleep(interval_seconds)
                 continue
 
@@ -1278,15 +1338,19 @@ def get_nearest_nifty_expiry(trade_date):
     nearest_expiry_cache[cache_key] = expiry
     return expiry
 
-def lookup_nifty_option_contract(trade_date, strike, option_type):
+def lookup_nifty_option_contract(trade_date, strike, option_type, expiry_date=None):
     strike_value = safe_float(strike)
     if strike_value is None:
         return None
 
     normalized_type = str(option_type or "").strip().upper()
-    expiry_date = get_nearest_nifty_expiry(trade_date)
+    expiry_date = expiry_date or get_configured_nifty_expiry(trade_date)
     if expiry_date is None:
         return None
+    expiry_date = pd.to_datetime(expiry_date, errors="coerce")
+    if pd.isna(expiry_date):
+        return None
+    expiry_date = expiry_date.date()
 
     key = (expiry_date, int(round(strike_value)), normalized_type)
     contract = option_contract_index.get(key)
@@ -1611,13 +1675,13 @@ def get_blocked_reason():
     if is_expiry_day() and t >= datetime.time(15, 0):
         return "Expiry day (Tuesday) — no new trades after 3:00 PM"
 
-    entry_end = config.get("entry_end", "14:30")
+    entry_end = config.get("entry_end", "15:00")
     eh, em = map(int, entry_end.split(":"))
     end_t = datetime.time(eh, em)
     if t >= end_t:
         return f"Past entry window ({entry_end})"
 
-    entry_start = config.get("entry_start", "09:35")
+    entry_start = config.get("entry_start", "09:30")
     sh, sm = map(int, entry_start.split(":"))
     start_t = datetime.time(sh, sm)
     if t < start_t:
@@ -1778,7 +1842,7 @@ def compute_signals(prices, cfg=None):
     if cfg.get("use_ma",        True): active.append(ma_sig)
     if cfg.get("use_breakout",  True): active.append(bo_sig)
 
-    logic  = cfg.get("signal_logic", "2of3")
+    logic  = cfg.get("signal_logic", "OR")
     bulls  = active.count("bullish")
     bears  = active.count("bearish")
     n      = len(active)
@@ -1789,7 +1853,7 @@ def compute_signals(prices, cfg=None):
     else:   # 2of3
         combined = "bullish" if bulls >= 2 else "bearish" if bears >= 2 else "neutral"
 
-    strategy_mode = str(cfg.get("strategy_mode", "classic") or "classic").lower()
+    strategy_mode = str(cfg.get("strategy_mode", "scalping") or "scalping").lower()
     if strategy_mode == "pullback":
         selected = pull_sig
         selected_source = "pullback"
@@ -1875,6 +1939,31 @@ def get_stored_spot_history():
     frame["close"] = pd.to_numeric(frame["close"], errors="coerce")
     frame = frame.dropna(subset=["timestamp", "close"]).sort_values("timestamp")
     return frame if not frame.empty else None
+
+def get_live_option_spot_history():
+    if not os.path.exists(LIVE_OPTION_CANDLES_5M_FILE):
+        return None
+    frame = pd.read_csv(LIVE_OPTION_CANDLES_5M_FILE)
+    if frame.empty or "timestamp" not in frame.columns or "nifty_price" not in frame.columns:
+        return None
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"], errors="coerce")
+    frame["close"] = pd.to_numeric(frame["nifty_price"], errors="coerce")
+    frame = frame.dropna(subset=["timestamp", "close"]).sort_values("timestamp")
+    if frame.empty:
+        return None
+    return frame.groupby("timestamp", as_index=False)["close"].last()
+
+def get_signal_spot_history():
+    live_frame = get_live_option_spot_history()
+    stored_frame = get_stored_spot_history()
+    if live_frame is not None and not live_frame.empty:
+        if stored_frame is None or stored_frame.empty:
+            return live_frame
+        live_ts = live_frame.iloc[-1]["timestamp"]
+        stored_ts = stored_frame.iloc[-1]["timestamp"]
+        if pd.notna(live_ts) and (pd.isna(stored_ts) or live_ts >= stored_ts):
+            return live_frame
+    return stored_frame
 
 def extract_dhan_ltp(response, exchange_segment, security_id):
     if response.get("status") != "success":
@@ -2052,8 +2141,8 @@ def build_live_option_contracts(atm_strike, trade_date, open_position=None):
         otm_direction = 1 if option_type == "CE" else -1
         itm_direction = -otm_direction
         add_contract("ATM", atm_strike, option_type)
-        add_contract("1_ATM", atm_strike + (itm_direction * 50), option_type)
-        add_contract("2_ATM", atm_strike + (itm_direction * 100), option_type)
+        add_contract("1_ITM", atm_strike + (itm_direction * 50), option_type)
+        add_contract("2_ITM", atm_strike + (itm_direction * 100), option_type)
         add_contract("1_OTM", atm_strike + (otm_direction * 50), option_type)
 
     open_position = open_position or {}
@@ -2177,23 +2266,25 @@ def update_open_position_from_snapshot(snapshot, refreshed_at=None):
 def get_live_market_snapshot(force=False):
     global latest_live_market_snapshot, latest_live_market_snapshot_at
     now = datetime.datetime.now()
+    today = now.date()
+    expiry = get_configured_nifty_expiry(today)
+    if expiry is None:
+        raise RuntimeError("No configured NIFTY expiry found for Dhan option chain.")
+    expiry_str = expiry.isoformat()
     if not force and latest_live_market_snapshot_at and latest_live_market_snapshot:
         try:
             elapsed = (now - datetime.datetime.fromisoformat(latest_live_market_snapshot_at)).total_seconds()
-            if elapsed < get_live_price_poll_interval_seconds():
+            cached_expiry = str(latest_live_market_snapshot.get("expiry") or "")
+            if elapsed < get_live_price_poll_interval_seconds() and cached_expiry == expiry_str:
                 return latest_live_market_snapshot
         except Exception:
             pass
 
     try:
-        today = now.date()
-        expiry = get_live_nifty_expiry(today)
-        if expiry is None:
-            raise RuntimeError("No nearest NIFTY expiry found for Dhan option chain.")
         response = get_dhan().option_chain(
             under_security_id=13,
             under_exchange_segment="IDX_I",
-            expiry=expiry.isoformat(),
+            expiry=expiry_str,
         )
         snapshot = build_live_market_snapshot_from_option_chain(
             response,
@@ -2211,19 +2302,11 @@ def get_live_market_snapshot(force=False):
         return snapshot
     except Exception as e:
         logger.warning("Live market snapshot unavailable, reusing latest snapshot if present: %s", e)
-        if latest_live_market_snapshot:
+        if latest_live_market_snapshot and str(latest_live_market_snapshot.get("expiry") or "") == expiry_str:
             return latest_live_market_snapshot
         raise
 
 def get_live_option_contract_and_price(trade_date, strike, option_type):
-    try:
-        snapshot = get_live_market_snapshot(force=False)
-        contract, premium = get_contract_from_live_snapshot(strike, option_type, snapshot)
-        if contract is not None and premium is not None:
-            return contract, premium
-    except Exception as e:
-        logger.warning("Live option-chain contract lookup failed for %s %s: %s", strike, option_type, e)
-
     contract = lookup_nifty_option_contract(trade_date, strike, option_type)
     if contract is None:
         raise RuntimeError(f"Could not map live {option_type} contract for strike {strike}.")
@@ -2234,8 +2317,16 @@ def get_live_option_contract_and_price(trade_date, strike, option_type):
         live_price = safe_float((snapshot.get("prices") or {}).get(security_id)) if isinstance(snapshot, dict) else None
         if live_price is not None and live_price > 0:
             return contract, round(live_price, 2)
+        snapshot_contract, premium = get_contract_from_live_snapshot(strike, option_type, snapshot)
+        snapshot_expiry = (
+            pd.to_datetime(snapshot_contract.get("SEM_EXPIRY_DATE"), errors="coerce").date()
+            if snapshot_contract is not None else None
+        )
+        contract_expiry = pd.to_datetime(contract.get("SEM_EXPIRY_DATE"), errors="coerce").date()
+        if snapshot_contract is not None and snapshot_expiry == contract_expiry and premium is not None:
+            return contract, premium
     except Exception as e:
-        logger.warning("Live option-chain price failed for %s %s %s: %s", strike, option_type, security_id, e)
+        logger.warning("Live option-chain contract lookup failed for %s %s: %s", strike, option_type, e)
 
     try:
         premium = round(get_live_dhan_ltp("NSE_FNO", security_id), 2)
@@ -2501,10 +2592,15 @@ def calculate_super_order_prices(entry_price, risk_profile=None):
     sl_pct = safe_float(profile.get("sl_pct", 10), 10.0) or 10.0
     tp_pct = safe_float(profile.get("tp_pct", 50), 50.0) or 50.0
     trailing_pct = safe_float(profile.get("trailing_sl_pct", 0), 0.0) or 0.0
+    activation_pct = safe_float(profile.get("trailing_activation_pct"), 0.0) or 0.0
 
     target_price = round(entry * (1 + tp_pct / 100), 2)
     stop_loss_price = round(entry * (1 - sl_pct / 100), 2)
-    trailing_jump = round(entry * trailing_pct / 100, 2) if trailing_pct > 0 else 0.0
+    broker_trailing_enabled = not (
+        str(profile.get("strategy_mode") or "").strip().lower() == "scalping"
+        and activation_pct > 0
+    )
+    trailing_jump = round(entry * trailing_pct / 100, 2) if trailing_pct > 0 and broker_trailing_enabled else 0.0
     return target_price, stop_loss_price, trailing_jump
 
 def place_live_super_order(security_id, quantity, entry_price, tag, risk_profile=None):
@@ -2618,7 +2714,7 @@ def reset_bot_state(clear_trades=False):
 
 def get_open_position_risk_profile(position):
     strategy_mode = str(
-        position.get("strategy_mode") or config.get("strategy_mode", "classic") or "classic"
+        position.get("strategy_mode") or config.get("strategy_mode", "scalping") or "scalping"
     ).strip().lower()
     defaults = get_risk_profile(config, strategy_mode)
     return {
@@ -2626,7 +2722,22 @@ def get_open_position_risk_profile(position):
         "sl_pct": normalize_percent_setting(position.get("sl_pct"), defaults["sl_pct"]),
         "tp_pct": normalize_percent_setting(position.get("tp_pct"), defaults["tp_pct"]),
         "trailing_sl_pct": normalize_percent_setting(position.get("trailing_sl_pct"), defaults["trailing_sl_pct"]),
+        "trailing_activation_pct": normalize_percent_setting(position.get("trailing_activation_pct"), defaults["trailing_activation_pct"]),
     }
+
+def is_trailing_stop_active(entry_price, peak_price, risk_profile):
+    trailing_pct = safe_float(risk_profile.get("trailing_sl_pct"), 0.0) or 0.0
+    if trailing_pct <= 0:
+        return False
+    if str(risk_profile.get("strategy_mode") or "").strip().lower() != "scalping":
+        return peak_price > entry_price
+    activation_pct = normalize_percent_setting(risk_profile.get("trailing_activation_pct"), 0.0, 0.0, 500.0)
+    if activation_pct <= 0:
+        return peak_price > entry_price
+    if entry_price <= 0:
+        return False
+    peak_profit_pct = (peak_price - entry_price) / entry_price * 100.0
+    return peak_profit_pct >= activation_pct
 
 def refresh_open_position_risk_prices(position, risk_profile, current_price):
     entry_price = safe_float(position.get("entry_price"), 0.0) or 0.0
@@ -2637,8 +2748,11 @@ def refresh_open_position_risk_prices(position, risk_profile, current_price):
     position["peak_price"] = round(peak_price, 2)
     position["sl_value"] = round(entry_price * (1 - risk_profile["sl_pct"] / 100.0), 2)
     position["tp_value"] = round(entry_price * (1 + risk_profile["tp_pct"] / 100.0), 2)
-    if risk_profile["trailing_sl_pct"] > 0 and peak_price > entry_price:
+    position["trailing_activation_pct"] = risk_profile.get("trailing_activation_pct", position.get("trailing_activation_pct"))
+    if is_trailing_stop_active(entry_price, peak_price, risk_profile):
         position["trailing_stop_price"] = round(peak_price * (1 - risk_profile["trailing_sl_pct"] / 100.0), 2)
+    else:
+        position.pop("trailing_stop_price", None)
     return peak_price
 
 def close_paper_open_position(current_price, exit_reason, risk_profile):
@@ -2663,6 +2777,7 @@ def close_paper_open_position(current_price, exit_reason, risk_profile):
               "sl_pct": risk_profile["sl_pct"],
               "tp_pct": risk_profile["tp_pct"],
               "trailing_sl_pct": risk_profile["trailing_sl_pct"],
+              "trailing_activation_pct": risk_profile["trailing_activation_pct"],
           })
     bot_state["open_position"] = None
     bot_state["last_update"] = datetime.datetime.now().isoformat()
@@ -2688,7 +2803,7 @@ def close_paper_position_if_exit_hit(current_price):
         exit_reason = f"Stop loss hit ({risk_profile['sl_pct']}%)"
     elif pct_chg >= risk_profile["tp_pct"]:
         exit_reason = f"Target hit ({risk_profile['tp_pct']}%)"
-    elif risk_profile["trailing_sl_pct"] > 0 and peak_price > entry_price:
+    elif is_trailing_stop_active(entry_price, peak_price, risk_profile):
         trailing_stop_price = peak_price * (1 - risk_profile["trailing_sl_pct"] / 100)
         if curr_premium <= trailing_stop_price:
             exit_reason = f"Trailing stop hit ({risk_profile['trailing_sl_pct']}%)"
@@ -2761,6 +2876,8 @@ def refresh_live_open_position_prices(force=False):
                     pos["current_price"] = curr_premium
                     pos["unrealized"] = unrealized
                     pos["broker_position_updated_at"] = now.isoformat()
+            risk_profile = get_open_position_risk_profile(pos)
+            refresh_open_position_risk_prices(pos, risk_profile, pos.get("current_price"))
             if bot_state.get("running"):
                 close_paper_position_if_exit_hit(pos.get("current_price"))
             changed = True
@@ -2782,7 +2899,7 @@ def bot_tick():
     if mode == "live":
         try:
             price = get_live_nifty_price()
-            stored_spot = get_stored_spot_history()
+            stored_spot = get_signal_spot_history()
             real_prices = stored_spot["close"].tail(199).tolist() if stored_spot is not None else price_history[-199:]
             real_prices.append(price)
             price_history.clear()
@@ -2791,7 +2908,7 @@ def bot_tick():
                 market_timestamp = stored_spot.iloc[-1]["timestamp"]
         except Exception as e:
             logger.warning("Live Dhan NIFTY price unavailable, using stored/simulated price: %s", e)
-            stored_spot = get_stored_spot_history()
+            stored_spot = get_signal_spot_history()
             if stored_spot is not None:
                 real_prices = stored_spot["close"].tail(200).tolist()
                 price_history.clear()
@@ -2801,7 +2918,7 @@ def bot_tick():
             else:
                 price = simulate_price_tick()
     else:
-        stored_spot = get_stored_spot_history()
+        stored_spot = get_signal_spot_history()
         if stored_spot is not None:
             real_prices = stored_spot["close"].tail(200).tolist()
             price_history.clear()
@@ -2861,7 +2978,7 @@ def bot_tick():
         pct_chg = (curr_premium - pos["entry_price"]) / pos["entry_price"] * 100
 
         risk_profile = {
-            "strategy_mode": str(pos.get("strategy_mode") or config.get("strategy_mode", "classic") or "classic").strip().lower(),
+            "strategy_mode": str(pos.get("strategy_mode") or config.get("strategy_mode", "scalping") or "scalping").strip().lower(),
             "sl_pct": normalize_percent_setting(
                 pos.get("sl_pct"),
                 get_risk_profile(config, pos.get("strategy_mode"))["sl_pct"],
@@ -2874,6 +2991,10 @@ def bot_tick():
                 pos.get("trailing_sl_pct"),
                 get_risk_profile(config, pos.get("strategy_mode"))["trailing_sl_pct"],
             ),
+            "trailing_activation_pct": normalize_percent_setting(
+                pos.get("trailing_activation_pct"),
+                get_risk_profile(config, pos.get("strategy_mode"))["trailing_activation_pct"],
+            ),
         }
         sl_pct  = risk_profile["sl_pct"]
         tp_pct  = risk_profile["tp_pct"]
@@ -2883,15 +3004,7 @@ def bot_tick():
             safe_float(pos.get("peak_price")) or pos["entry_price"],
             curr_premium,
         )
-        bot_state["open_position"]["peak_price"] = round(peak_price, 2)
-
-        # Update numeric SL/TP values (reflecting any adjusted risk_profile)
-        try:
-            ep = float(bot_state["open_position"].get("entry_price", 0))
-            bot_state["open_position"]["sl_value"] = round(ep * (1 - sl_pct / 100.0), 2)
-            bot_state["open_position"]["tp_value"] = round(ep * (1 + tp_pct / 100.0), 2)
-        except Exception:
-            pass
+        refresh_open_position_risk_prices(bot_state["open_position"], risk_profile, curr_premium)
 
         exit_reason = None
         super_order_snapshot = {}
@@ -2915,16 +3028,19 @@ def bot_tick():
                 logger.warning("Could not refresh live super order %s: %s", pos.get("super_order_id"), e)
 
         broker_managed_live_exit = mode == "live" and pos.get("super_order_id")
+        local_trailing_exit_allowed = (
+            not broker_managed_live_exit or
+            (
+                risk_profile["strategy_mode"] == "scalping" and
+                risk_profile.get("trailing_activation_pct", 0) > 0 and
+                tsl_pct > 0
+            )
+        )
         if not exit_reason and not broker_managed_live_exit and pct_chg <= -sl_pct:
             exit_reason = f"Stop loss hit ({sl_pct}%)"
         elif not exit_reason and not broker_managed_live_exit and pct_chg >= tp_pct:
             exit_reason = f"Target hit ({tp_pct}%)"
-        elif (
-            not exit_reason and
-            not broker_managed_live_exit and
-            peak_price > pos["entry_price"] and
-            (risk_profile["strategy_mode"] != "scalping" or tsl_pct > 0)
-        ):
+        elif not exit_reason and local_trailing_exit_allowed and is_trailing_stop_active(pos["entry_price"], peak_price, risk_profile):
             trailing_stop_price = peak_price * (1 - tsl_pct / 100)
             bot_state["open_position"]["trailing_stop_price"] = round(trailing_stop_price, 2)
             if curr_premium <= trailing_stop_price:
@@ -2980,6 +3096,7 @@ def bot_tick():
                       "sl_pct": risk_profile["sl_pct"],
                       "tp_pct": risk_profile["tp_pct"],
                       "trailing_sl_pct": risk_profile["trailing_sl_pct"],
+                      "trailing_activation_pct": risk_profile["trailing_activation_pct"],
                   })
             bot_state["open_position"] = None
             logger.info(f"[BOT] EXIT {pos['option_type']} {pos['strike']} pnl=₹{pnl} reason={exit_reason}")
@@ -3068,7 +3185,7 @@ def bot_tick():
         entry_order_id = None
         entry_order_status = None
         super_order_prices = {}
-        strategy_mode = str(config.get("strategy_mode", "classic") or "classic").strip().lower()
+        strategy_mode = str(config.get("strategy_mode", "scalping") or "scalping").strip().lower()
         entry_risk_profile = get_risk_profile(config, strategy_mode)
         if mode == "live":
             try:
@@ -3117,14 +3234,14 @@ def bot_tick():
             "sl_pct": entry_risk_profile["sl_pct"],
             "tp_pct": entry_risk_profile["tp_pct"],
             "trailing_sl_pct": entry_risk_profile["trailing_sl_pct"],
+            "trailing_activation_pct": entry_risk_profile["trailing_activation_pct"],
         }
-        # Compute numeric SL/TP values for UI
         try:
-            ep = float(bot_state["open_position"].get("entry_price", 0))
-            sp = float(bot_state["open_position"].get("sl_pct", 0))
-            tp = float(bot_state["open_position"].get("tp_pct", 0))
-            bot_state["open_position"]["sl_value"] = round(ep * (1 - sp / 100.0), 2)
-            bot_state["open_position"]["tp_value"] = round(ep * (1 + tp / 100.0), 2)
+            refresh_open_position_risk_prices(
+                bot_state["open_position"],
+                entry_risk_profile,
+                premium,
+            )
         except Exception:
             pass
         add_trade("ENTRY", option_type, strike, premium, None, qty, 0,
@@ -3137,6 +3254,7 @@ def bot_tick():
                       "sl_pct": entry_risk_profile["sl_pct"],
                       "tp_pct": entry_risk_profile["tp_pct"],
                       "trailing_sl_pct": entry_risk_profile["trailing_sl_pct"],
+                      "trailing_activation_pct": entry_risk_profile["trailing_activation_pct"],
                       "entry_order_response": entry_order_response,
                   })
         logger.info(f"[BOT] ENTRY {option_type} {strike} @ ₹{premium}")
@@ -3286,6 +3404,7 @@ def run_option_archive_backtest(params):
         "scalping_sl_pct",
         "scalping_tp_pct",
         "scalping_trailing_sl_pct",
+        "scalping_trailing_activation_pct",
         "signal_logic",
         "use_breakout",
         "use_rsi",
@@ -3304,8 +3423,8 @@ def run_option_archive_backtest(params):
     tp_pct = bt_risk_cfg["tp_pct"] / 100
     trailing_sl_pct = bt_risk_cfg["trailing_sl_pct"] / 100
     lot_size = bt_cfg.get("lot_size", 65)
-    entry_start_h, entry_start_m = map(int, str(bt_cfg.get("entry_start", "09:35")).split(":"))
-    entry_end_h, entry_end_m = map(int, str(bt_cfg.get("entry_end", "14:30")).split(":"))
+    entry_start_h, entry_start_m = map(int, str(bt_cfg.get("entry_start", "09:30")).split(":"))
+    entry_end_h, entry_end_m = map(int, str(bt_cfg.get("entry_end", "15:00")).split(":"))
     entry_start_time = datetime.time(entry_start_h, entry_start_m)
     entry_end_time = datetime.time(entry_end_h, entry_end_m)
     force_exit = bt_cfg.get("force_exit", "15:15")
@@ -3346,7 +3465,11 @@ def run_option_archive_backtest(params):
                 peak_price = max(position.get("peak_price", position["entry_price"]), curr_option_price)
                 stop_price = position["entry_price"] * (1 - sl_pct)
                 target_price = position["entry_price"] * (1 + tp_pct)
-                trailing_stop_price = peak_price * (1 - trailing_sl_pct) if trailing_sl_pct > 0 and peak_price > position["entry_price"] else None
+                trailing_stop_price = (
+                    peak_price * (1 - trailing_sl_pct)
+                    if is_trailing_stop_active(position["entry_price"], peak_price, bt_risk_cfg)
+                    else None
+                )
                 exit_price = None
                 exit_reason = None
 
@@ -3390,6 +3513,7 @@ def run_option_archive_backtest(params):
                         "sl_pct": position.get("sl_pct"),
                         "tp_pct": position.get("tp_pct"),
                         "trailing_sl_pct": position.get("trailing_sl_pct"),
+                        "trailing_activation_pct": position.get("trailing_activation_pct"),
                     })
                     position = None
                 else:
@@ -3451,6 +3575,7 @@ def run_option_archive_backtest(params):
             "sl_pct": bt_risk_cfg["sl_pct"],
             "tp_pct": bt_risk_cfg["tp_pct"],
             "trailing_sl_pct": bt_risk_cfg["trailing_sl_pct"],
+            "trailing_activation_pct": bt_risk_cfg["trailing_activation_pct"],
         }
 
     n = len(trades_list)
@@ -3515,6 +3640,7 @@ def run_option_archive_backtest(params):
             "strategy_mode": bt_cfg.get("strategy_mode"),
             "pullback_lookback_bars": bt_cfg.get("pullback_lookback_bars"),
             "pullback_ema_buffer_pct": bt_cfg.get("pullback_ema_buffer_pct"),
+            "scalping_trailing_activation_pct": bt_cfg.get("scalping_trailing_activation_pct"),
             "use_breakout": bt_cfg.get("use_breakout"),
             "use_rsi": bt_cfg.get("use_rsi"),
             "use_ma": bt_cfg.get("use_ma"),
@@ -3561,7 +3687,10 @@ def build_live_option_candle_dashboard_rows(interval_minutes=3):
     if not os.path.exists(path):
         return path, []
 
-    frame = pd.read_csv(path)
+    try:
+        frame = pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        return path, []
     if frame.empty or "timestamp" not in frame.columns:
         return path, []
 
@@ -3569,6 +3698,11 @@ def build_live_option_candle_dashboard_rows(interval_minutes=3):
     frame = frame.dropna(subset=["timestamp"]).sort_values("timestamp")
     if frame.empty:
         return path, []
+    selected_expiry = get_configured_nifty_expiry(datetime.date.today())
+    if selected_expiry is not None and "expiry" in frame.columns:
+        frame = frame.loc[frame["expiry"].astype(str).eq(selected_expiry.isoformat())]
+        if frame.empty:
+            return path, []
     frame["_input_order"] = range(len(frame))
     frame = frame.sort_values(["timestamp", "_input_order"]).drop_duplicates(
         subset=["timestamp", "label", "option_type"],
@@ -3703,8 +3837,38 @@ def api_atm_data():
 @app.route("/api/trades")
 def api_trades():
     limit = int(request.args.get("limit", 50))
-    load_trades()
+    if not trade_log:
+        load_trades()
     return jsonify(trade_log[:limit])
+
+@app.route("/api/nifty/expiries")
+def api_nifty_expiries():
+    limit = max(2, int(request.args.get("limit", 10) or 10))
+    today = datetime.date.today()
+    source = "dhan"
+    try:
+        response = get_dhan().expiry_list(13, "IDX_I")
+        expiries = [expiry for expiry in extract_dhan_expiry_dates(response) if expiry >= today]
+    except Exception as e:
+        logger.warning("Dhan expiry endpoint unavailable, using security master fallback: %s", e)
+        source = "security_master"
+        expiries = get_next_nifty_expiries(today, limit=limit)
+    expiries = sorted(set(expiries))[:limit]
+    selected = pd.to_datetime(config.get("selected_expiry"), errors="coerce")
+    selected_value = selected.date().isoformat() if pd.notna(selected) else (expiries[0].isoformat() if expiries else "")
+    return jsonify({
+        "ok": True,
+        "source": source,
+        "selected_expiry": selected_value,
+        "expiries": [
+            {
+                "value": expiry.isoformat(),
+                "label": expiry.strftime("%d %b %Y").upper(),
+                "days_to_expiry": (expiry - today).days,
+            }
+            for expiry in expiries
+        ],
+    })
 
 @app.route("/api/config", methods=["GET"])
 def api_config_get():
@@ -3712,7 +3876,7 @@ def api_config_get():
 
 @app.route("/api/config", methods=["POST"])
 def api_config_post():
-    global dhan
+    global dhan, latest_live_market_snapshot, latest_live_market_snapshot_at
     data = request.get_json()
     if "max_daily_loss_pct" in data:
         data["max_daily_loss_pct"] = min(MAX_DAILY_LOSS_PCT, max(0, int(safe_float(data.get("max_daily_loss_pct"), 10) or 10)))
@@ -3727,14 +3891,25 @@ def api_config_post():
     if "scalping_tp_pct" in data:
         data["scalping_tp_pct"] = normalize_percent_setting(data.get("scalping_tp_pct"), config.get("scalping_tp_pct", 7), 0.0, 500.0)
     if "scalping_trailing_sl_pct" in data:
-        data["scalping_trailing_sl_pct"] = normalize_percent_setting(data.get("scalping_trailing_sl_pct"), config.get("scalping_trailing_sl_pct", 1), 0.0, 100.0)
+        data["scalping_trailing_sl_pct"] = normalize_percent_setting(data.get("scalping_trailing_sl_pct"), config.get("scalping_trailing_sl_pct", 2), 0.0, 100.0)
+    if "scalping_trailing_activation_pct" in data:
+        data["scalping_trailing_activation_pct"] = normalize_percent_setting(data.get("scalping_trailing_activation_pct"), config.get("scalping_trailing_activation_pct", 0), 0.0, 500.0)
     if "live_price_poll_interval_seconds" in data:
         data["live_price_poll_interval_seconds"] = max(1, int(safe_float(data.get("live_price_poll_interval_seconds"), 5) or 5))
+    if "selected_expiry" in data:
+        selected_expiry = pd.to_datetime(data.get("selected_expiry"), errors="coerce")
+        data["selected_expiry"] = selected_expiry.date().isoformat() if pd.notna(selected_expiry) else ""
     credentials_changed = any(k in data for k in ("dhan_client_id", "dhan_access_token"))
+    expiry_changed = "selected_expiry" in data and data.get("selected_expiry") != config.get("selected_expiry")
     config.update(data)
     save_config()
     if credentials_changed:
         dhan = None
+    if expiry_changed:
+        latest_live_market_snapshot = None
+        latest_live_market_snapshot_at = None
+        bot_state["market_snapshot"] = None
+        bot_state["market_snapshot_updated_at"] = None
     return jsonify({"ok": True, "config": config})
 
 @app.route("/api/test_connection")
@@ -3810,6 +3985,7 @@ def api_bot_stop():
                       "sl_pct": pos.get("sl_pct"),
                       "tp_pct": pos.get("tp_pct"),
                       "trailing_sl_pct": pos.get("trailing_sl_pct"),
+                      "trailing_activation_pct": pos.get("trailing_activation_pct"),
                   })
         bot_state["open_position"] = None
     bot_state["running"] = False
@@ -3852,6 +4028,7 @@ def api_backtest():
         "scalping_sl_pct",
         "scalping_tp_pct",
         "scalping_trailing_sl_pct",
+        "scalping_trailing_activation_pct",
         "signal_logic",
         "use_breakout",
         "use_rsi",

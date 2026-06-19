@@ -758,10 +758,10 @@ button:hover,
         <span id="status-text">Idle</span>
       </div>
       <div class="toggle-group" style="min-width:170px">
-        <button class="toggle-btn active" id="mode-paper" onclick="setTradeMode('paper')">Paper Trading</button>
+        <button class="toggle-btn active" id="mode-paper" onclick="setTradeMode('paper')">Today's Trade</button>
         <button class="toggle-btn" id="mode-live" onclick="setTradeMode('live')">Real Trading</button>
       </div>
-      <button id="btn-start" class="btn-green" onclick="startBot()">▶ Start Paper</button>
+      <button id="btn-start" class="btn-green" onclick="startBot()">▶ Start Today's Trade</button>
       <button id="btn-stop" class="btn-red" style="display:none" onclick="stopBot()">■ Stop</button>
       <button onclick="resetBot()" style="font-size:12px">↺ Reset</button>
     </div>
@@ -777,7 +777,7 @@ button:hover,
       </div>
       <div class="nav-item" onclick="switchPanel('paper')">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17" stroke-width="2"/><polyline points="16 7 22 7 22 13" stroke-width="2"/></svg>
-        Paper Trading
+        Today's Trade
       </div>
       <div class="nav-item" onclick="switchPanel('signals')">
         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2" stroke-width="2"/></svg>
@@ -1037,7 +1037,7 @@ button:hover,
               <th>Time</th><th>Action</th><th>Type</th><th>Strike</th>
               <th>Entry</th><th>Exit</th><th>Qty</th><th>P&L</th><th>Reason</th>
             </tr></thead>
-            <tbody id="paper-trades-body"><tr><td colspan="9" style="text-align:center;color:var(--text2);padding:20px">Start the bot to begin paper trading</td></tr></tbody>
+            <tbody id="paper-trades-body"><tr><td colspan="9" style="text-align:center;color:var(--text2);padding:20px">Start the bot to begin today's trade</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -1214,12 +1214,15 @@ button:hover,
       <div id="panel-strategy" class="panel">
         <div class="card">
           <div class="card-title">Instrument</div>
-          <div class="form-row col3">
+          <div class="form-row col4">
             <div class="form-group"><label>Underlying</label>
               <select id="cfg-underlying"><option>NIFTY 50</option><option>BANKNIFTY</option><option>FINNIFTY</option></select>
             </div>
             <div class="form-group"><label>Expiry type</label>
               <select id="cfg-expiry"><option value="weekly">Weekly (Tuesday)</option><option value="monthly">Monthly</option></select>
+            </div>
+            <div class="form-group"><label>Dhan expiry</label>
+              <select id="cfg-selected-expiry"><option value="">Loading...</option></select>
             </div>
             <div class="form-group"><label>Strike type</label>
               <select id="cfg-strike"><option value="ATM">ATM</option><option value="1OTM">1 OTM</option><option value="2OTM">2 OTM</option><option value="1ITM">1 ITM</option></select>
@@ -1236,15 +1239,16 @@ button:hover,
 
         <div class="card">
           <div class="card-title">Risk Management</div>
-          <div class="range-row"><label>Stop Loss %</label><input type="range" min="1" max="50" step="1" id="cfg-sl" value="12" oninput="document.getElementById('v-sl').textContent=this.value+'%'"><span class="range-val" id="v-sl">12%</span></div>
+          <div class="range-row"><label>Stop Loss %</label><input type="range" min="1" max="50" step="1" id="cfg-sl" value="8" oninput="document.getElementById('v-sl').textContent=this.value+'%'"><span class="range-val" id="v-sl">8%</span></div>
           <div class="range-row"><label>Target %</label><input type="range" min="1" max="100" step="1" id="cfg-tp" value="24" oninput="document.getElementById('v-tp').textContent=this.value+'%'"><span class="range-val" id="v-tp">24%</span></div>
-          <div class="range-row"><label>Trailing SL %</label><input type="range" min="0" max="20" step="1" id="cfg-tsl" value="5" oninput="document.getElementById('v-tsl').textContent=this.value+'%'"><span class="range-val" id="v-tsl">5%</span></div>
-          <div class="range-row"><label>Max daily loss %</label><input type="range" min="5" max="50" step="5" id="cfg-mdl" value="10" oninput="document.getElementById('v-mdl').textContent=this.value+'%'"><span class="range-val" id="v-mdl">10%</span></div>
+          <div class="range-row"><label>Trailing SL %</label><input type="range" min="0" max="20" step="1" id="cfg-tsl" value="2" oninput="document.getElementById('v-tsl').textContent=this.value+'%'"><span class="range-val" id="v-tsl">2%</span></div>
+          <div class="range-row"><label>Max daily loss %</label><input type="range" min="5" max="50" step="5" id="cfg-mdl" value="25" oninput="document.getElementById('v-mdl').textContent=this.value+'%'"><span class="range-val" id="v-mdl">25%</span></div>
           <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
             <div style="font-size:12px;font-weight:500;margin-bottom:10px">Scalping Risk</div>
-            <div class="range-row"><label>Scalp SL %</label><input type="range" min="0.5" max="20" step="0.5" id="cfg-scp-sl" value="2" oninput="document.getElementById('v-scp-sl').textContent=this.value+'%'"><span class="range-val" id="v-scp-sl">2%</span></div>
+            <div class="range-row"><label>Scalp SL %</label><input type="range" min="0.5" max="20" step="0.5" id="cfg-scp-sl" value="4" oninput="document.getElementById('v-scp-sl').textContent=this.value+'%'"><span class="range-val" id="v-scp-sl">4%</span></div>
             <div class="range-row"><label>Scalp Target %</label><input type="range" min="1" max="25" step="0.5" id="cfg-scp-tp" value="7" oninput="document.getElementById('v-scp-tp').textContent=this.value+'%'"><span class="range-val" id="v-scp-tp">7%</span></div>
-            <div class="range-row"><label>Scalp Trailing SL %</label><input type="range" min="0" max="10" step="0.5" id="cfg-scp-tsl" value="1" oninput="document.getElementById('v-scp-tsl').textContent=this.value+'%'"><span class="range-val" id="v-scp-tsl">1%</span></div>
+            <div class="range-row"><label>Scalp Trailing SL %</label><input type="range" min="0" max="10" step="0.1" id="cfg-scp-tsl" value="2" oninput="document.getElementById('v-scp-tsl').textContent=this.value+'%'"><span class="range-val" id="v-scp-tsl">2%</span></div>
+            <div class="range-row"><label>Trail Activate Profit %</label><input type="range" min="0" max="20" step="0.5" id="cfg-scp-trail-activate" value="0" oninput="document.getElementById('v-scp-trail-activate').textContent=this.value+'%'"><span class="range-val" id="v-scp-trail-activate">0%</span></div>
             <div style="font-size:12px;color:var(--text2)">These scalp values are used only when strategy mode is set to Scalping. Classic and Pullback keep using the main risk settings above.</div>
           </div>
           <div style="margin-top:14px;font-size:12px;color:var(--text2)">These percentages apply to the option premium, not your full account balance. Final rupee loss depends on entry premium, lot size, and charges. Daily loss can be set up to 50%.</div>
@@ -1255,19 +1259,19 @@ button:hover,
           <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px">
             <div>
               <div style="font-size:12px;font-weight:500;margin-bottom:10px">Breakout</div>
-              <div class="range-row" style="margin-bottom:6px"><label style="min-width:80px;font-size:12px">Lookback bars</label><input type="range" min="5" max="50" step="1" id="cfg-bo" value="20" oninput="document.getElementById('v-bo').textContent=this.value"><span class="range-val" id="v-bo">20</span></div>
-              <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="cfg-use-bo" checked> Enable</label>
+              <div class="range-row" style="margin-bottom:6px"><label style="min-width:80px;font-size:12px">Lookback bars</label><input type="range" min="5" max="50" step="1" id="cfg-bo" value="30" oninput="document.getElementById('v-bo').textContent=this.value"><span class="range-val" id="v-bo">30</span></div>
+              <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="cfg-use-bo"> Enable</label>
             </div>
             <div>
               <div style="font-size:12px;font-weight:500;margin-bottom:10px">RSI</div>
-              <div class="range-row" style="margin-bottom:4px"><label style="min-width:80px;font-size:12px">Overbought</label><input type="range" min="60" max="85" step="5" id="cfg-rsi-ob" value="70" oninput="document.getElementById('v-rsi-ob').textContent=this.value"><span class="range-val" id="v-rsi-ob">70</span></div>
-              <div class="range-row" style="margin-bottom:6px"><label style="min-width:80px;font-size:12px">Oversold</label><input type="range" min="15" max="40" step="5" id="cfg-rsi-os" value="30" oninput="document.getElementById('v-rsi-os').textContent=this.value"><span class="range-val" id="v-rsi-os">30</span></div>
+              <div class="range-row" style="margin-bottom:4px"><label style="min-width:80px;font-size:12px">Overbought</label><input type="range" min="60" max="85" step="5" id="cfg-rsi-ob" value="60" oninput="document.getElementById('v-rsi-ob').textContent=this.value"><span class="range-val" id="v-rsi-ob">60</span></div>
+              <div class="range-row" style="margin-bottom:6px"><label style="min-width:80px;font-size:12px">Oversold</label><input type="range" min="15" max="40" step="5" id="cfg-rsi-os" value="40" oninput="document.getElementById('v-rsi-os').textContent=this.value"><span class="range-val" id="v-rsi-os">40</span></div>
               <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="cfg-use-rsi" checked> Enable</label>
             </div>
             <div>
               <div style="font-size:12px;font-weight:500;margin-bottom:10px">Moving Average</div>
-              <div class="range-row" style="margin-bottom:4px"><label style="min-width:50px;font-size:12px">Fast EMA</label><input type="range" min="3" max="20" step="1" id="cfg-ma-fast" value="9" oninput="document.getElementById('v-ma-fast').textContent=this.value"><span class="range-val" id="v-ma-fast">9</span></div>
-              <div class="range-row" style="margin-bottom:6px"><label style="min-width:50px;font-size:12px">Slow EMA</label><input type="range" min="15" max="50" step="1" id="cfg-ma-slow" value="21" oninput="document.getElementById('v-ma-slow').textContent=this.value"><span class="range-val" id="v-ma-slow">21</span></div>
+              <div class="range-row" style="margin-bottom:4px"><label style="min-width:50px;font-size:12px">Fast EMA</label><input type="range" min="3" max="20" step="1" id="cfg-ma-fast" value="5" oninput="document.getElementById('v-ma-fast').textContent=this.value"><span class="range-val" id="v-ma-fast">5</span></div>
+              <div class="range-row" style="margin-bottom:6px"><label style="min-width:50px;font-size:12px">Slow EMA</label><input type="range" min="15" max="50" step="1" id="cfg-ma-slow" value="39" oninput="document.getElementById('v-ma-slow').textContent=this.value"><span class="range-val" id="v-ma-slow">39</span></div>
               <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="cfg-use-ma" checked> Enable</label>
             </div>
             <div>
@@ -1287,16 +1291,16 @@ button:hover,
             <label style="font-size:12px;color:var(--text2);margin-bottom:6px;display:block">Signal combination logic</label>
             <div class="toggle-group" style="max-width:300px">
               <button class="toggle-btn" id="tog-AND" onclick="setSigLogic('AND')">ALL agree (AND)</button>
-              <button class="toggle-btn" id="tog-OR" onclick="setSigLogic('OR')">ANY one (OR)</button>
-              <button class="toggle-btn active" id="tog-2of3" onclick="setSigLogic('2of3')">2 of 3</button>
+              <button class="toggle-btn active" id="tog-OR" onclick="setSigLogic('OR')">ANY one (OR)</button>
+              <button class="toggle-btn" id="tog-2of3" onclick="setSigLogic('2of3')">2 of 3</button>
             </div>
           </div>
           <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
             <label style="font-size:12px;color:var(--text2);margin-bottom:6px;display:block">Strategy mode</label>
             <div class="toggle-group" style="max-width:320px">
-              <button class="toggle-btn active" id="tog-strategy-classic" onclick="setStrategyMode('classic')">Classic</button>
+              <button class="toggle-btn" id="tog-strategy-classic" onclick="setStrategyMode('classic')">Classic</button>
               <button class="toggle-btn" id="tog-strategy-pullback" onclick="setStrategyMode('pullback')">Pullback</button>
-              <button class="toggle-btn" id="tog-strategy-scalping" onclick="setStrategyMode('scalping')">Scalping</button>
+              <button class="toggle-btn active" id="tog-strategy-scalping" onclick="setStrategyMode('scalping')">Scalping</button>
             </div>
           </div>
         </div>
@@ -1304,11 +1308,11 @@ button:hover,
         <div class="card">
           <div class="card-title">Entry / Exit Timing</div>
           <div class="form-row col4">
-            <div class="form-group"><label>Entry window start</label><input type="time" id="cfg-entry-start" value="09:35"></div>
-            <div class="form-group"><label>Entry window end</label><input type="time" id="cfg-entry-end" value="14:30"></div>
+            <div class="form-group"><label>Entry window start</label><input type="time" id="cfg-entry-start" value="09:30"></div>
+            <div class="form-group"><label>Entry window end</label><input type="time" id="cfg-entry-end" value="15:00"></div>
             <div class="form-group"><label>Force exit time</label><input type="time" id="cfg-force-exit" value="15:15"></div>
             <div class="form-group"><label>Candle interval (min)</label>
-              <select id="cfg-candle"><option>1</option><option>3</option><option selected>5</option><option>15</option><option>60</option></select>
+              <select id="cfg-candle"><option>1</option><option selected>3</option><option>5</option><option>15</option><option>60</option></select>
             </div>
           </div>
           <div style="background:var(--amber-bg);border:1px solid rgba(210,153,34,0.3);border-radius:var(--radius);padding:10px 14px;font-size:12px;color:var(--amber)">
@@ -1381,7 +1385,7 @@ const API = '';
 let priceHistory = [];
 let paperPnlHistory = [0];
 let priceChart, signalChart, paperChart, eqChart, pnlChart, ceChart, peChart, itmCeChart, itmPeChart, otmCeChart, otmPeChart;
-let optType = 'AUTO', sigLogic = '2of3';
+let optType = 'AUTO', sigLogic = 'OR';
 let tradeMode = 'paper';
 let tradeModeHydrated = false;
 let tradeModeUserSelected = false;
@@ -1772,6 +1776,12 @@ function fmtDateTime(value) {
     second: '2-digit'
   });
 }
+function fmtDate(value) {
+  if (!value) return '-';
+  const dt = new Date(value);
+  if (Number.isNaN(dt.getTime())) return String(value);
+  return dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase();
+}
 function pnlClass(v) { return v > 0 ? 'pnl-pos' : v < 0 ? 'pnl-neg' : ''; }
 function sigClass(s) { return s === 'bullish' ? 'sig-bull' : s === 'bearish' ? 'sig-bear' : 'sig-neutral'; }
 function sigLabel(s, type) {
@@ -2047,6 +2057,11 @@ function updatePaperPanel(s) {
     const tpText = p.tp_value != null
       ? `₹${Number(p.tp_value).toFixed(2)}${p.tp_pct != null ? ` (${Number(p.tp_pct).toFixed(1)}%)` : ''}`
       : '--';
+    const trailingText = p.trailing_stop_price != null
+      ? `₹${Number(p.trailing_stop_price).toFixed(2)}${p.trailing_sl_pct != null ? ` (${Number(p.trailing_sl_pct).toFixed(1)}%)` : ''}`
+      : Number(p.trailing_sl_pct || 0) > 0 && p.trailing_activation_pct != null
+        ? `Activates at +${Number(p.trailing_activation_pct).toFixed(1)}%`
+      : '--';
     posEl.innerHTML = `<div class="position-card">
       <div class="pos-header">
         <span class="badge badge-${(p.option_type || '').toLowerCase() || 'unknown'}">${p.option_type || '-'}</span>
@@ -2055,6 +2070,7 @@ function updatePaperPanel(s) {
       <div class="pos-row"><span class="pos-key">Entry price</span><span class="pos-val">₹${p.entry_price}</span></div>
       <div class="pos-row"><span class="pos-key">Current price</span><span class="pos-val">₹${(p.current_price || p.entry_price).toFixed(2)}</span></div>
       <div class="pos-row"><span class="pos-key">Stop loss</span><span class="pos-val pnl-neg">${slText}</span></div>
+      <div class="pos-row"><span class="pos-key">Trailing SL</span><span class="pos-val pnl-neg">${trailingText}</span></div>
       <div class="pos-row"><span class="pos-key">Target</span><span class="pos-val pnl-pos">${tpText}</span></div>
       <div class="pos-row"><span class="pos-key">Current price updated</span><span class="pos-val">${refreshedAt}</span></div>
       <div class="pos-row"><span class="pos-key">Qty</span><span class="pos-val">${p.qty}</span></div>
@@ -2094,15 +2110,30 @@ function reasonColor(reason) {
   return '#8b949e';  // default gray
 }
 
+function validTradeRows(trades) {
+  return (trades || []).filter(t => {
+    const type = String(t?.type || '').toUpperCase();
+    const optionType = String(t?.option_type || '').toUpperCase();
+    const timestamp = Date.parse(t?.timestamp);
+    return (type === 'ENTRY' || type === 'EXIT') &&
+      (optionType === 'CE' || optionType === 'PE') &&
+      Number.isFinite(timestamp) &&
+      t.entry_price != null &&
+      t.qty != null;
+  });
+}
+
 function renderPaperTrades(trades) {
   const tbody = document.getElementById('paper-trades-body');
+  trades = validTradeRows(trades);
   if (!trades.length) { tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#8b949e;padding:20px">No trades yet</td></tr>'; return; }
   tbody.innerHTML = trades.map(t => {
     const dt = new Date(t.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const optionType = String(t.option_type || '').toUpperCase();
     return `<tr>
       <td style="color:#8b949e">${dt}</td>
       <td><span class="badge ${t.type === 'ENTRY' ? 'badge-entry' : 'badge-exit'}">${t.type}</span></td>
-      <td><span class="badge badge-${(t.option_type || '').toLowerCase() || 'unknown'}">${t.option_type || '-'}</span></td>
+      <td><span class="badge badge-${optionType.toLowerCase()}">${optionType}</span></td>
       <td>${t.strike}</td>
       <td>₹${t.entry_price}</td>
       <td>${t.exit_price != null ? '₹' + t.exit_price : '—'}</td>
@@ -2115,13 +2146,15 @@ function renderPaperTrades(trades) {
 
 function renderAllTrades(trades) {
   const tbody = document.getElementById('all-trades-body');
+  trades = validTradeRows(trades);
   if (!trades.length) { tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#8b949e;padding:20px">No trades yet</td></tr>'; return; }
   tbody.innerHTML = trades.map(t => {
     const dt = new Date(t.timestamp).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const optionType = String(t.option_type || '').toUpperCase();
     return `<tr>
       <td style="color:#8b949e;font-size:11px">${dt}</td>
       <td><span class="badge ${t.type === 'ENTRY' ? 'badge-entry' : 'badge-exit'}">${t.type}</span></td>
-      <td><span class="badge badge-${(t.option_type || '').toLowerCase() || 'unknown'}">${t.option_type || '-'}</span></td>
+      <td><span class="badge badge-${optionType.toLowerCase()}">${optionType}</span></td>
       <td>${t.strike}</td>
       <td>₹${t.entry_price}</td>
       <td>${t.exit_price != null ? '₹' + t.exit_price : '—'}</td>
@@ -2137,7 +2170,7 @@ function syncTradeModeControls() {
   document.getElementById('mode-paper')?.classList.toggle('active', tradeMode === 'paper');
   document.getElementById('mode-live')?.classList.toggle('active', tradeMode === 'live');
   const startBtn = document.getElementById('btn-start');
-  if (startBtn) startBtn.textContent = tradeMode === 'live' ? '▶ Start Real' : '▶ Start Paper';
+  if (startBtn) startBtn.textContent = tradeMode === 'live' ? '▶ Start Real' : "▶ Start Today's Trade";
 }
 function setTradeMode(mode) {
   tradeMode = mode === 'live' ? 'live' : 'paper';
@@ -2169,7 +2202,7 @@ async function stopBot() {
   await pollTrades();
 }
 async function resetBot() {
-  if (!confirm('Reset all paper trading P&L and trades?')) return;
+  if (!confirm("Reset all today's trade P&L and trades?")) return;
   await fetch(API + '/api/bot/reset', { method: 'POST' });
   paperPnlHistory = [0];
   updatePaperChart(0);
@@ -2190,27 +2223,61 @@ function setStrategyMode(v) {
   entryStrategyMode = v;
   ['classic','pullback','scalping'].forEach(x => document.getElementById('tog-strategy-' + x)?.classList.toggle('active', x === v));
 }
+async function loadDhanExpiries(selectedValue = '') {
+  const select = document.getElementById('cfg-selected-expiry');
+  if (!select) return;
+  try {
+    const res = await fetch(API + '/api/nifty/expiries?limit=10');
+    const data = await res.json();
+    const expiries = Array.isArray(data.expiries) ? data.expiries : [];
+    select.innerHTML = '';
+    if (!expiries.length) {
+      select.innerHTML = '<option value="">No expiries found</option>';
+      return;
+    }
+    expiries.forEach(expiry => {
+      const option = document.createElement('option');
+      option.value = expiry.value;
+      option.textContent = expiry.label;
+      select.appendChild(option);
+    });
+    const wanted = selectedValue || data.selected_expiry || expiries[0].value;
+    if (wanted && !expiries.some(expiry => expiry.value === wanted)) {
+      const option = document.createElement('option');
+      option.value = wanted;
+      option.textContent = fmtDate(wanted);
+      select.prepend(option);
+    }
+    select.value = wanted || expiries[0].value;
+  } catch (err) {
+    console.warn('Could not load Dhan expiries', err);
+    select.innerHTML = '<option value="">Expiry unavailable</option>';
+  }
+}
 async function loadConfig() {
   const res = await fetch(API + '/api/config');
   const cfg = await res.json();
   document.getElementById('cfg-underlying').value = cfg.underlying || 'NIFTY 50';
   document.getElementById('cfg-expiry').value = cfg.expiry || 'weekly';
-  document.getElementById('cfg-strike').value = cfg.strike_type || 'ATM';
-  document.getElementById('cfg-sl').value = cfg.sl_pct ?? 12;
+  await loadDhanExpiries(cfg.selected_expiry || '');
+  document.getElementById('cfg-strike').value = cfg.strike_type || '1ITM';
+  document.getElementById('cfg-sl').value = cfg.sl_pct ?? 8;
   document.getElementById('v-sl').textContent = `${document.getElementById('cfg-sl').value}%`;
   document.getElementById('cfg-tp').value = cfg.tp_pct ?? 24;
   document.getElementById('v-tp').textContent = `${document.getElementById('cfg-tp').value}%`;
-  document.getElementById('cfg-tsl').value = cfg.trailing_sl_pct ?? 5;
+  document.getElementById('cfg-tsl').value = cfg.trailing_sl_pct ?? 2;
   document.getElementById('v-tsl').textContent = `${document.getElementById('cfg-tsl').value}%`;
-  document.getElementById('cfg-mdl').value = cfg.max_daily_loss_pct ?? 10;
+  document.getElementById('cfg-mdl').value = cfg.max_daily_loss_pct ?? 25;
   document.getElementById('v-mdl').textContent = `${document.getElementById('cfg-mdl').value}%`;
-  document.getElementById('cfg-scp-sl').value = cfg.scalping_sl_pct ?? 2;
+  document.getElementById('cfg-scp-sl').value = cfg.scalping_sl_pct ?? 4;
   document.getElementById('v-scp-sl').textContent = `${document.getElementById('cfg-scp-sl').value}%`;
   document.getElementById('cfg-scp-tp').value = cfg.scalping_tp_pct ?? 7;
   document.getElementById('v-scp-tp').textContent = `${document.getElementById('cfg-scp-tp').value}%`;
-  document.getElementById('cfg-scp-tsl').value = cfg.scalping_trailing_sl_pct ?? 1;
+  document.getElementById('cfg-scp-tsl').value = cfg.scalping_trailing_sl_pct ?? 2;
   document.getElementById('v-scp-tsl').textContent = `${document.getElementById('cfg-scp-tsl').value}%`;
-  document.getElementById('cfg-bo').value = cfg.breakout_bars ?? 20;
+  document.getElementById('cfg-scp-trail-activate').value = cfg.scalping_trailing_activation_pct ?? 0;
+  document.getElementById('v-scp-trail-activate').textContent = `${document.getElementById('cfg-scp-trail-activate').value}%`;
+  document.getElementById('cfg-bo').value = cfg.breakout_bars ?? 30;
   document.getElementById('v-bo').textContent = document.getElementById('cfg-bo').value;
   document.getElementById('cfg-pb-lookback').value = cfg.pullback_lookback_bars ?? 6;
   document.getElementById('v-pb-lookback').textContent = document.getElementById('cfg-pb-lookback').value;
@@ -2220,25 +2287,25 @@ async function loadConfig() {
   document.getElementById('v-scp-lookback').textContent = document.getElementById('cfg-scp-lookback').value;
   document.getElementById('cfg-scp-buffer').value = cfg.scalping_ema_buffer_pct ?? 0.25;
   document.getElementById('v-scp-buffer').textContent = `${parseFloat(document.getElementById('cfg-scp-buffer').value).toFixed(2)}%`;
-  document.getElementById('cfg-rsi-ob').value = cfg.rsi_overbought ?? 70;
+  document.getElementById('cfg-rsi-ob').value = cfg.rsi_overbought ?? 60;
   document.getElementById('v-rsi-ob').textContent = document.getElementById('cfg-rsi-ob').value;
-  document.getElementById('cfg-rsi-os').value = cfg.rsi_oversold ?? 30;
+  document.getElementById('cfg-rsi-os').value = cfg.rsi_oversold ?? 40;
   document.getElementById('v-rsi-os').textContent = document.getElementById('cfg-rsi-os').value;
-  document.getElementById('cfg-ma-fast').value = cfg.ma_fast ?? 9;
+  document.getElementById('cfg-ma-fast').value = cfg.ma_fast ?? 5;
   document.getElementById('v-ma-fast').textContent = document.getElementById('cfg-ma-fast').value;
-  document.getElementById('cfg-ma-slow').value = cfg.ma_slow ?? 21;
+  document.getElementById('cfg-ma-slow').value = cfg.ma_slow ?? 39;
   document.getElementById('v-ma-slow').textContent = document.getElementById('cfg-ma-slow').value;
-  document.getElementById('cfg-use-bo').checked = cfg.use_breakout ?? true;
+  document.getElementById('cfg-use-bo').checked = cfg.use_breakout ?? false;
   document.getElementById('cfg-use-rsi').checked = cfg.use_rsi ?? true;
   document.getElementById('cfg-use-ma').checked = cfg.use_ma ?? true;
-  document.getElementById('cfg-entry-start').value = cfg.entry_start || '09:35';
-  document.getElementById('cfg-entry-end').value = cfg.entry_end || '14:30';
+  document.getElementById('cfg-entry-start').value = cfg.entry_start || '09:30';
+  document.getElementById('cfg-entry-end').value = cfg.entry_end || '15:00';
   document.getElementById('cfg-force-exit').value = cfg.force_exit || '15:15';
-  document.getElementById('cfg-candle').value = cfg.candle_interval ?? 5;
+  document.getElementById('cfg-candle').value = cfg.candle_interval ?? 3;
   setOptType(cfg.option_type || 'AUTO');
-  setSigLogic(cfg.signal_logic || '2of3');
-  setStrategyMode(cfg.strategy_mode || 'classic');
-  if ((cfg.strategy_mode || 'classic').toLowerCase() === 'scalping') {
+  setSigLogic(cfg.signal_logic || 'OR');
+  setStrategyMode(cfg.strategy_mode || 'scalping');
+  if ((cfg.strategy_mode || 'scalping').toLowerCase() === 'scalping') {
     switchPanel('strategy');
   }
 }
@@ -2246,6 +2313,7 @@ async function saveConfig() {
   const cfg = {
     underlying: document.getElementById('cfg-underlying').value,
     expiry: document.getElementById('cfg-expiry').value,
+    selected_expiry: document.getElementById('cfg-selected-expiry').value,
     strike_type: document.getElementById('cfg-strike').value,
     option_type: optType,
     sl_pct: parseInt(document.getElementById('cfg-sl').value),
@@ -2254,6 +2322,7 @@ async function saveConfig() {
     scalping_sl_pct: parseFloat(document.getElementById('cfg-scp-sl').value),
     scalping_tp_pct: parseFloat(document.getElementById('cfg-scp-tp').value),
     scalping_trailing_sl_pct: parseFloat(document.getElementById('cfg-scp-tsl').value),
+    scalping_trailing_activation_pct: parseFloat(document.getElementById('cfg-scp-trail-activate').value),
     max_daily_loss_pct: parseInt(document.getElementById('cfg-mdl').value),
     breakout_bars: parseInt(document.getElementById('cfg-bo').value),
     pullback_lookback_bars: parseInt(document.getElementById('cfg-pb-lookback').value),
