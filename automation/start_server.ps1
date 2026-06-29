@@ -56,19 +56,28 @@ function Get-StartCommand {
             ArgumentList = @((Join-Path $Root "main.py"))
         },
         @{
+            Path = Join-Path $Root "nifty_bot\app.py"
+            FilePath = $ResolvedPython
+            ArgumentList = @("app.py")
+            WorkingDirectory = Join-Path $Root "nifty_bot"
+        },
+        @{
             Path = Join-Path $Root "app.py"
             FilePath = $ResolvedPython
             ArgumentList = @((Join-Path $Root "app.py"))
+            WorkingDirectory = $Root
         },
         @{
             Path = Join-Path $Root "nifty_bot\server.py"
             FilePath = $ResolvedPython
             ArgumentList = @("-m", "nifty_bot.server")
+            WorkingDirectory = $Root
         },
         @{
             Path = Join-Path $Root "nifty_bot\main.py"
             FilePath = $ResolvedPython
             ArgumentList = @("-m", "nifty_bot.main")
+            WorkingDirectory = $Root
         }
     )
 
@@ -82,7 +91,7 @@ function Get-StartCommand {
 }
 
 $existing = Get-CimInstance Win32_Process | Where-Object {
-    $_.CommandLine -and $_.CommandLine -like "*$RepoRoot*" -and $_.CommandLine -match "python|run_server\.ps1|server\.py|main\.py"
+    $_.CommandLine -and $_.CommandLine -like "*$RepoRoot*" -and $_.CommandLine -match "python|run_server\.ps1|app\.py|server\.py|main\.py"
 }
 
 if ($existing) {
@@ -92,10 +101,14 @@ if ($existing) {
 
 $resolvedPython = Get-PythonExe -Root $RepoRoot -ExplicitPath $PythonExe
 $startCommand = Get-StartCommand -Root $RepoRoot -ResolvedPython $resolvedPython
+$workingDirectory = $startCommand.WorkingDirectory
+if (-not $workingDirectory) {
+    $workingDirectory = $RepoRoot
+}
 
 Start-Process -FilePath $startCommand.FilePath `
     -ArgumentList $startCommand.ArgumentList `
-    -WorkingDirectory $RepoRoot `
+    -WorkingDirectory $workingDirectory `
     -RedirectStandardOutput $stdoutLog `
     -RedirectStandardError $stderrLog `
     -WindowStyle Hidden

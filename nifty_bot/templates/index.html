@@ -997,6 +997,16 @@ button:hover,
             </div>
           </div>
         </div>
+        <div class="card" style="margin-top:14px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px">
+            <div class="card-title" style="margin-bottom:0">Latest 3-Min CSV Bars</div>
+            <div id="dash-3m-meta" style="font-size:12px;color:var(--text2)">Waiting for logged 3-minute data...</div>
+          </div>
+          <table class="trade-table">
+            <thead><tr><th>Timestamp</th><th>ATM</th><th>NIFTY</th><th>ATM CE</th><th>ATM PE</th><th>1 ITM CE</th><th>1 ITM PE</th><th>1 OTM CE</th><th>1 OTM PE</th></tr></thead>
+            <tbody id="dash-3m-table-body"><tr><td colspan="9" style="text-align:center;color:var(--text2);padding:16px">No 3-minute bars loaded yet</td></tr></tbody>
+          </table>
+        </div>
       </div>
 
       <!-- PAPER TRADING -->
@@ -1249,6 +1259,7 @@ button:hover,
             <div class="range-row"><label>Scalp Target %</label><input type="range" min="1" max="25" step="0.5" id="cfg-scp-tp" value="7" oninput="document.getElementById('v-scp-tp').textContent=this.value+'%'"><span class="range-val" id="v-scp-tp">7%</span></div>
             <div class="range-row"><label>Scalp Trailing SL %</label><input type="range" min="0" max="10" step="0.1" id="cfg-scp-tsl" value="2" oninput="document.getElementById('v-scp-tsl').textContent=this.value+'%'"><span class="range-val" id="v-scp-tsl">2%</span></div>
             <div class="range-row"><label>Trail Activate Profit %</label><input type="range" min="0" max="20" step="0.5" id="cfg-scp-trail-activate" value="0" oninput="document.getElementById('v-scp-trail-activate').textContent=this.value+'%'"><span class="range-val" id="v-scp-trail-activate">0%</span></div>
+            <div class="range-row"><label>Cooldown after exit</label><input type="range" min="0" max="600" step="15" id="cfg-scp-cooldown" value="120" oninput="document.getElementById('v-scp-cooldown').textContent=this.value+'s'"><span class="range-val" id="v-scp-cooldown">120s</span></div>
             <div style="font-size:12px;color:var(--text2)">These scalp values are used only when strategy mode is set to Scalping. Classic and Pullback keep using the main risk settings above.</div>
           </div>
           <div style="margin-top:14px;font-size:12px;color:var(--text2)">These percentages apply to the option premium, not your full account balance. Final rupee loss depends on entry premium, lot size, and charges. Daily loss can be set up to 50%.</div>
@@ -1396,11 +1407,21 @@ let journalTrades = [];
 let journalViewDate = new Date();
 let journalInitialized = false;
 let lastBotState = null;
+let lastLogged3mRows = [];
+let lastLogged3mLatest = null;
+let lastLogged3mFile = '';
 let backtestTradePage = 1;
 const backtestTradePageSize = 100;
 let backtestTrades = [];
 let backtestTradeTotal = 0;
 let lastDailyLossNotice = '';
+function todayIsoDate() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 // ── Navigation ──
 function switchPanel(id) {
@@ -1532,7 +1553,8 @@ function updateOptionTile(latest, prefix, title, priceId, metaId) {
   priceEl.textContent = rs2(latest?.[`${prefix}_close`]);
   const symbol = latest?.[`${prefix}_symbol`] || title;
   const strike = latest?.[`${prefix}_strike`] ?? latest?.atm_strike ?? '--';
-  metaEl.textContent = latest?.[`${prefix}_close`] != null ? `${symbol} | Strike ${strike}` : 'No collected data';
+  const time = latest?.timestamp ? ` | 3m ${String(latest.timestamp).slice(11, 16)}` : '';
+  metaEl.textContent = latest?.[`${prefix}_close`] != null ? `${symbol} | Strike ${strike}${time}` : 'No collected 3m data';
 }
 function updateOptionCharts(rows, latest) {
   initOptionCharts();
@@ -1549,6 +1571,51 @@ function updateOptionCharts(rows, latest) {
   updateOptionTile(latest, 'itm_pe', '1 ITM PE', 'dash-itm-pe-price', 'dash-itm-pe-meta');
   updateOptionTile(latest, 'otm_ce', '1 OTM CE', 'dash-otm-ce-price', 'dash-otm-ce-meta');
   updateOptionTile(latest, 'otm_pe', '1 OTM PE', 'dash-otm-pe-price', 'dash-otm-pe-meta');
+}
+
+function renderDashboard3mTable(rows, latest, filePath) {
+  const body = document.getElementById('dash-3m-table-body');
+  const meta = document.getElementById('dash-3m-meta');
+  if (!body || !meta) return;
+  const latestRows = (rows || []).slice(-6).reverse();
+  if (!latestRows.length) {
+    body.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--text2);padding:16px">No 3-minute CSV rows found</td></tr>';
+    meta.textContent = 'No logged 3-minute data';
+    return;
+  }
+  body.innerHTML = latestRows.map(r => `
+    <tr>
+      <td style="color:var(--text2)">${r.timestamp || '--'}</td>
+      <td>${r.atm_strike ?? '--'}</td>
+      <td>${r.close != null ? Number(r.close).toFixed(2) : '--'}</td>
+      <td>${r.ce_close != null ? Number(r.ce_close).toFixed(2) : '--'}</td>
+      <td>${r.pe_close != null ? Number(r.pe_close).toFixed(2) : '--'}</td>
+      <td>${r.itm_ce_close != null ? Number(r.itm_ce_close).toFixed(2) : '--'}</td>
+      <td>${r.itm_pe_close != null ? Number(r.itm_pe_close).toFixed(2) : '--'}</td>
+      <td>${r.otm_ce_close != null ? Number(r.otm_ce_close).toFixed(2) : '--'}</td>
+      <td>${r.otm_pe_close != null ? Number(r.otm_pe_close).toFixed(2) : '--'}</td>
+    </tr>
+  `).join('');
+  const fileName = filePath ? String(filePath).split(/[\\/]/).pop() : 'nifty_option_live_3m.csv';
+  meta.textContent = latest
+    ? `Source ${fileName} | Latest ${latest.timestamp} | ATM ${latest.atm_strike ?? '--'}`
+    : `Source ${fileName}`;
+}
+
+function applyLogged3mDashboard() {
+  if (!lastLogged3mLatest) return false;
+  updateOptionCharts(lastLogged3mRows, lastLogged3mLatest);
+  renderDashboard3mTable(lastLogged3mRows, lastLogged3mLatest, lastLogged3mFile);
+  const niftyEl = document.getElementById('dash-nifty');
+  const timeEl = document.getElementById('dash-time');
+  const close = Number(lastLogged3mLatest.close);
+  if (niftyEl && Number.isFinite(close)) {
+    niftyEl.textContent = close.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  if (timeEl) {
+    timeEl.textContent = `${fmtDateTime(lastLogged3mLatest.timestamp)} | 3-min CSV`;
+  }
+  return true;
 }
 
 function updateLiveMarketTiles(snapshot, state) {
@@ -1867,7 +1934,7 @@ async function loadAtmData() {
 async function refreshStoredDataPanel() {
   try {
     const tradesPromise = fetch(API + '/api/trades?limit=5000').then(r => r.json()).catch(() => []);
-    const atmPromise = fetch(API + `/api/data/atm?interval=3&limit=100&page=${atmDataPage}&page_size=${atmPageSize}`).then(r => r.json()).catch(() => null);
+    const atmPromise = fetch(API + `/api/data/atm?interval=3&date=${todayIsoDate()}&limit=100&page=${atmDataPage}&page_size=${atmPageSize}`).then(r => r.json()).catch(() => null);
 
     const trades = await tradesPromise;
     journalTrades = Array.isArray(trades) ? trades : [];
@@ -1887,13 +1954,14 @@ async function refreshStoredDataPanel() {
     const pageRows = data.page_rows || rows.slice(-atmPageSize);
     const pager = data.pagination || { page: atmDataPage, total_pages: 1, has_prev: false, has_next: false, total_rows: data.count || rows.length };
     atmDataPage = pager.page || atmDataPage;
+    lastLogged3mRows = rows;
+    lastLogged3mLatest = data.latest || rows[rows.length - 1] || null;
+    lastLogged3mFile = data.file || '';
 
-    if (Array.isArray(pageRows) && pageRows.length) {
-      updateOptionCharts(pageRows, data.latest);
-    } else {
-      updateOptionCharts([], data.latest);
-    }
-    updateLiveMarketTiles(lastBotState?.market_snapshot || null, lastBotState || null);
+    const chartRows = Array.isArray(rows) && rows.length ? rows : pageRows;
+    updateOptionCharts(chartRows, lastLogged3mLatest);
+    renderDashboard3mTable(chartRows, lastLogged3mLatest, lastLogged3mFile);
+    applyLogged3mDashboard();
 
     document.getElementById('atm-meta').textContent = data.latest
       ? `Latest ${data.interval_minutes || 3}-min bar: ${data.latest.timestamp} | CE ${data.latest.ce_symbol || '--'}: ${data.latest.ce_close != null ? Number(data.latest.ce_close).toFixed(2) : 'NA'} | PE ${data.latest.pe_symbol || '--'}: ${data.latest.pe_close != null ? Number(data.latest.pe_close).toFixed(2) : 'NA'}`
@@ -1939,6 +2007,7 @@ function updateDashboard(s) {
   document.getElementById('dash-time').textContent = s.last_update ? fmtDateTime(s.last_update) : '—';
 
   updatePriceCharts(price);
+  applyLogged3mDashboard();
 
   // Metrics
   const pf = document.getElementById('d-portfolio');
@@ -2242,13 +2311,7 @@ async function loadDhanExpiries(selectedValue = '') {
       select.appendChild(option);
     });
     const wanted = selectedValue || data.selected_expiry || expiries[0].value;
-    if (wanted && !expiries.some(expiry => expiry.value === wanted)) {
-      const option = document.createElement('option');
-      option.value = wanted;
-      option.textContent = fmtDate(wanted);
-      select.prepend(option);
-    }
-    select.value = wanted || expiries[0].value;
+    select.value = expiries.some(expiry => expiry.value === wanted) ? wanted : expiries[0].value;
   } catch (err) {
     console.warn('Could not load Dhan expiries', err);
     select.innerHTML = '<option value="">Expiry unavailable</option>';
@@ -2277,6 +2340,8 @@ async function loadConfig() {
   document.getElementById('v-scp-tsl').textContent = `${document.getElementById('cfg-scp-tsl').value}%`;
   document.getElementById('cfg-scp-trail-activate').value = cfg.scalping_trailing_activation_pct ?? 0;
   document.getElementById('v-scp-trail-activate').textContent = `${document.getElementById('cfg-scp-trail-activate').value}%`;
+  document.getElementById('cfg-scp-cooldown').value = cfg.scalping_cooldown_seconds ?? 120;
+  document.getElementById('v-scp-cooldown').textContent = `${document.getElementById('cfg-scp-cooldown').value}s`;
   document.getElementById('cfg-bo').value = cfg.breakout_bars ?? 30;
   document.getElementById('v-bo').textContent = document.getElementById('cfg-bo').value;
   document.getElementById('cfg-pb-lookback').value = cfg.pullback_lookback_bars ?? 6;
@@ -2323,6 +2388,7 @@ async function saveConfig() {
     scalping_tp_pct: parseFloat(document.getElementById('cfg-scp-tp').value),
     scalping_trailing_sl_pct: parseFloat(document.getElementById('cfg-scp-tsl').value),
     scalping_trailing_activation_pct: parseFloat(document.getElementById('cfg-scp-trail-activate').value),
+    scalping_cooldown_seconds: parseInt(document.getElementById('cfg-scp-cooldown').value),
     max_daily_loss_pct: parseInt(document.getElementById('cfg-mdl').value),
     breakout_bars: parseInt(document.getElementById('cfg-bo').value),
     pullback_lookback_bars: parseInt(document.getElementById('cfg-pb-lookback').value),
@@ -2343,7 +2409,13 @@ async function saveConfig() {
     force_exit: document.getElementById('cfg-force-exit').value,
     candle_interval: parseInt(document.getElementById('cfg-candle').value)
   };
-  await fetch(API + '/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
+  const res = await fetch(API + '/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    alert(data.msg || 'Could not save config.');
+    await loadDhanExpiries('');
+    return;
+  }
   const el = document.getElementById('cfg-saved');
   el.style.display = 'inline'; setTimeout(() => el.style.display = 'none', 2500);
 }
