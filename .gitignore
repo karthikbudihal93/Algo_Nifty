@@ -1,13 +1,33 @@
-.venv/
-.venv-1/
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
-logs/
-nifty_bot/logs/
+# Virtual environments
+.venv/
+.venv-*/
+venv/
 
-data/
-nifty_bot/data/
-
+# Local configuration and credentials
 .env
 .env.*
+!.env.example
+**/config.json
+**/*token*.json
+**/*credentials*.json
+
+# Runtime data and logs
+data/
+logs/
+**/logs/
+*.log
+*.pid
+
+# Local editor and OS files
+.DS_Store
+.vscode/
+.idea/
