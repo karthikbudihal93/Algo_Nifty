@@ -495,3 +495,44 @@ Check:
 This bot can affect trading decisions.
 
 Start in paper mode. Understand the settings. Do not use live mode until you know exactly what the bot is doing.
+
+
+## Security and safe deployment
+
+The Flask server binds to `127.0.0.1` by default, runs with debug mode disabled, and restricts API CORS origins to local dashboard origins. These defaults reduce accidental network exposure; they are not a substitute for authentication.
+
+Configuration can be adjusted with environment variables:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ALGO_NIFTY_HOST` | `127.0.0.1` | Interface used by the Flask server |
+| `ALGO_NIFTY_PORT` | `5000` | Local server port |
+| `FLASK_DEBUG` | `0` | Set to `1` only for local development |
+| `ALGO_NIFTY_ALLOWED_ORIGINS` | `http://127.0.0.1:5000,http://localhost:5000` | Comma-separated browser origins allowed by CORS |
+
+Do not expose the Flask development server directly to the public internet. For remote access, use a private network or VPN and an authenticated reverse proxy. Do not enable debug mode on an internet-facing host.
+
+Never commit broker credentials, access tokens, account data, local configuration, or runtime logs. If a credential is committed, treat it as compromised: revoke or rotate it. Removing a file in a later commit does not remove it from Git history.
+
+## Development and tests
+
+Install development dependencies:
+
+```bash
+python -m pip install -r requirements-dev.txt
+```
+
+Run the initial repository safety tests and Python syntax compilation:
+
+```bash
+python -m compileall -q nifty_bot automation tests
+pytest -q
+```
+
+GitHub Actions runs these checks for pushes to the main development branches and pull requests.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines and [SECURITY.md](SECURITY.md) for vulnerability reporting.
+
+## Project licence
+
+No licence has been added yet. Until the maintainer chooses and adds a licence, do not assume that the source code may be reused, modified, or redistributed.
