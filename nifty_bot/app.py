@@ -22,7 +22,11 @@ except ImportError:
     yf = None
 
 app = Flask(__name__)
-CORS(app)
+allowed_origins = [origin.strip() for origin in os.getenv(
+    "ALGO_NIFTY_ALLOWED_ORIGINS",
+    "http://127.0.0.1:5000,http://localhost:5000",
+).split(",") if origin.strip()]
+CORS(app, resources={r"/api/*": {"origins": allowed_origins}})
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(APP_DIR)
@@ -4296,5 +4300,10 @@ if __name__ == "__main__":
     print("  Nifty Options Algo Bot — Server starting")
     print("  Dashboard: http://localhost:5000")
     print("="*55 + "\n")
-    app.run(debug=True, host="0.0.0.0", port=5000, use_reloader=False)
+    app.run(
+        debug=os.getenv("FLASK_DEBUG", "0").strip().lower() in {"1", "true", "yes"},
+        host=os.getenv("ALGO_NIFTY_HOST", "127.0.0.1"),
+        port=int(os.getenv("ALGO_NIFTY_PORT", "5000")),
+        use_reloader=False,
+    )
 
